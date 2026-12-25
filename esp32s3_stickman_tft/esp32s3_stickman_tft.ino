@@ -54,9 +54,9 @@ public:
       auto cfg = _bus_instance.config();
       cfg.spi_host    = SPI2_HOST;
       cfg.spi_mode    = TFT_SPI_MODE;
-      cfg.freq_write  = 40000000; // 40 MHz (fast & reliable on jumper wires)
+      cfg.freq_write  = 27000000; // 27 MHz (rock-solid on jumper wires)
       cfg.freq_read   = 16000000;
-      cfg.spi_3wire   = true;
+      cfg.spi_3wire   = false;    // Standard 4-wire SPI (SCLK + MOSI + DC + CS)
       cfg.use_lock    = true;
       cfg.dma_channel = SPI_DMA_CH_AUTO;
       cfg.pin_sclk    = PIN_TFT_SCLK;
