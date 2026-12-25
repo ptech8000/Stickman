@@ -12,6 +12,7 @@ Every animation lives in its own standalone Arduino sketch folder under `animati
 |---|---|---|
 | **Jesus vs Satan** *(Cinematic Kung Fu + Voiceover)* | [`animations/jesus_vs_satan/`](animations/jesus_vs_satan/jesus_vs_satan.ino) | 6-act cinematic Kung Fu fight, 2.35:1 letterbox, volumetric god-rays, lightning, hit-stop, motion trails, live I2S SFX mixer + neural voiceover & subtitles |
 | **Christmas Wonderland** *(Music-Box + Storyteller)* | [`animations/christmas_wonderland/`](animations/christmas_wonderland/christmas_wonderland.ino) | 6-scene cozy winter story: Northern Lights, snow cabin, snowman building, tree decorating, snowball play, Santa's sleigh & fireworks + live "Jingle Bells" music-box & voiceover |
+| **Naija Christmas (Detty December)** *(Afrobeats + Naija Voice)* | [`animations/naija_christmas/`](animations/naija_christmas/naija_christmas.ino) | 6-scene Lagos Detty December celebration: yellow Danfo bus, Lekki-Ikoyi bridge, smoky Party Jollof, Zanku & Shaku Shaku dance, spraying Naira notes, Green-White-Green fireworks + live Afrobeats groove & `en-NG-AbeoNeural` Nigerian voiceover |
 | **Stickman Showcase** | [`animations/stickman_showcase/`](animations/stickman_showcase/stickman_showcase.ino) | 5-move procedural loop: Wave, Sprint, Parkour 360° Flip, Kick Combo, and Victory Dance |
 
 > Press the ESP32-S3 **BOOT** button (`GPIO 0`) in any animation to skip to the next scene/move.
