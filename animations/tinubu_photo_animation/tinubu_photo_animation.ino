@@ -306,8 +306,10 @@ void drawSparks() {
 //  1) Real lower-lip & chin pixels shifting downward in sync with liveVoiceAmp
 //  2) Real eyelid skin pixels sweeping down over eyes during natural blinks
 void drawAnimatedRealPortrait(int px, int py, float mouthOpen, bool blinking) {
-  // 1. Draw the crisp real RGB565 portrait
+  // 1. Draw the crisp real RGB565 portrait (swap bytes for LovyanGFX pushImage!)
+  canvas.setSwapBytes(true);
   canvas.pushImage(px, py, PHOTO_W, PHOTO_H, TINUBU_PHOTO);
+  canvas.setSwapBytes(false);
 
   // 2. Real-Photo Jaw / Mouth Lip-Sync (mouth line at y=103, x=60..98)
   int shift = (int)roundf(mouthOpen * 6.5f);
