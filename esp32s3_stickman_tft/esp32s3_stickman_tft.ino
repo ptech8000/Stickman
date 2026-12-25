@@ -1,14 +1,13 @@
 /*
- * ESP32-S3 + 2.0" ST7789 (240x320) SPI TFT — CINEMATIC KUNG FU: JESUS vs SATAN
+ * ESP32-S3 + 2.0" ST7789 (240x320) SPI TFT — CINEMATIC KUNG FU: JESUS vs SATAN (v2)
  *
- * Features:
- *  - High-energy Kung Fu stickman choreography: stances, jab/parry flurries,
- *    high roundhouse kicks, low sweeps, 360° acrobatic flips, flying mid-air kick
- *    clash, hit-stop freeze frames, and curved motion-arc strike trails!
- *  - Live Core 0 I2S Audio Mixer: mixes 16 kHz neural voiceover + real-time
- *    synthesized SFX (punches, whooshes, thunder, shield chimes, weapon clash & beam)
- *  - 2.35:1 Widescreen CinemaScope letterbox, volumetric god-rays, forked lightning,
- *    parallax mountains, shockwaves, camera pan & shake, and movie subtitles
+ * Animation Quality Upgrades:
+ *  - Fluid damped pose blending (zero jerky snapping between moves & acts!)
+ *  - True martial arts combat physics: anticipation, parry/block guards, hit recoil,
+ *    slide-back dust clouds, landing squash & dust bursts, and hit-stop freeze-frames
+ *  - 3-frame fading motion-blur afterimages + radial anime impact speed-lines
+ *  - Chi-charged glowing fists/feet during strikes & heroic tapered proportions
+ *  - Live Core 0 I2S Audio Mixer: 16 kHz neural voiceover + real-time SFX
  *
  * Press the ESP32-S3 BOOT button (GPIO 0) anytime to skip to the next act.
  *
@@ -40,11 +39,11 @@
 #define VOICE_VOLUME   0.78f // 0.0f to 1.0f
 #define SFX_VOLUME     0.72f // 0.0f to 1.0f
 
-#define TFT_SPI_MODE   0     // 0 for 8-pin GMT020-02-8P (with CS)
-#define TFT_INVERT     true  // Set false if colors look inverted
-#define TFT_RGB_ORDER  false // Set true if red & blue are swapped
-#define SHOW_FPS       0     // Set 1 to show FPS in top letterbox bar
-#define SHOW_SUBTITLES 1     // Set 0 to hide cinematic subtitles
+#define TFT_SPI_MODE   0
+#define TFT_INVERT     true
+#define TFT_RGB_ORDER  false
+#define SHOW_FPS       0
+#define SHOW_SUBTITLES 1
 // ==============================================================
 
 static constexpr int SCREEN_W   = 320;
@@ -189,6 +188,14 @@ static inline float smoothstep(float t) {
   return t * t * (3.0f - 2.0f * t);
 }
 
+static inline float easeOutBack(float t) {
+  t = clampf(t, 0.0f, 1.0f);
+  float c1 = 1.4f;
+  float c3 = c1 + 1.0f;
+  float u = t - 1.0f;
+  return 1.0f + c3 * u * u * u + c1 * u * u;
+}
+
 uint16_t lerpColor565(uint8_t r1, uint8_t g1, uint8_t b1,
                       uint8_t r2, uint8_t g2, uint8_t b2, float t) {
   t = clampf(t, 0.0f, 1.0f);
@@ -204,7 +211,12 @@ Pose lerpPose(const Pose& a, const Pose& b, float t) {
   r.x         = lerpf(a.x,         b.x,         t);
   r.y         = lerpf(a.y,         b.y,         t);
   r.facing    = (t < 0.5f) ? a.facing : b.facing;
-  r.bodyRot   = lerpf(a.bodyRot,   b.bodyRot,   t);
+  // Avoid unwinding 2*PI flip resets backwards
+  if (fabsf(b.bodyRot - a.bodyRot) > 3.0f) {
+    r.bodyRot = b.bodyRot;
+  } else {
+    r.bodyRot = lerpf(a.bodyRot, b.bodyRot, t);
+  }
   r.torsoLean = lerpf(a.torsoLean, b.torsoLean, t);
   r.headTilt  = lerpf(a.headTilt,  b.headTilt,  t);
   r.lUpperArm = lerpf(a.lUpperArm, b.lUpperArm, t);
@@ -260,12 +272,12 @@ void triggerVoiceover(int clipIndex) {
 void triggerSfx(uint8_t type) {
   uint32_t durSamples = 3200;
   switch (type) {
-    case SFX_WHOOSH:  durSamples = 2800;  break; // 0.175s
-    case SFX_PUNCH:   durSamples = 3200;  break; // 0.20s
-    case SFX_CLASH:   durSamples = 6400;  break; // 0.40s
-    case SFX_SHIELD:  durSamples = 8000;  break; // 0.50s
-    case SFX_THUNDER: durSamples = 14000; break; // 0.87s
-    case SFX_BEAM:    durSamples = 28000; break; // 1.75s
+    case SFX_WHOOSH:  durSamples = 2800;  break;
+    case SFX_PUNCH:   durSamples = 3200;  break;
+    case SFX_CLASH:   durSamples = 6400;  break;
+    case SFX_SHIELD:  durSamples = 8000;  break;
+    case SFX_THUNDER: durSamples = 14000; break;
+    case SFX_BEAM:    durSamples = 28000; break;
     default: return;
   }
   int slot = 0;
@@ -287,7 +299,7 @@ static inline float renderSfxSample(SfxVoice& v) {
     v.type = SFX_NONE;
     return 0.0f;
   }
-  float t = (float)v.pos / (float)v.len; // 0..1
+  float t = (float)v.pos / (float)v.len;
   float out = 0.0f;
   const float invSr = 6.2831853f / (float)VOICE_SAMPLE_RATE;
 
@@ -320,8 +332,8 @@ static inline float renderSfxSample(SfxVoice& v) {
     }
     case SFX_SHIELD: {
       float env = expf(-t * 4.2f);
-      v.phase1 += 587.0f * invSr;  // D5
-      v.phase2 += 880.0f * invSr;  // A5
+      v.phase1 += 587.0f * invSr;
+      v.phase2 += 880.0f * invSr;
       float chime = (sinf(v.phase1) * 0.55f + sinf(v.phase2) * 0.45f) * env * 0.75f;
       float burst = (t < 0.15f) ? fastNoise() * (1.0f - t / 0.15f) * 0.45f : 0.0f;
       out = chime + burst;
@@ -330,7 +342,7 @@ static inline float renderSfxSample(SfxVoice& v) {
     case SFX_THUNDER: {
       float env = (t < 0.06f) ? (t / 0.06f) : expf(-(t - 0.06f) * 3.2f);
       float n = fastNoise();
-      v.lpState += 0.06f * (n - v.lpState); // deep low-pass rumble
+      v.lpState += 0.06f * (n - v.lpState);
       float crack = (t < 0.09f) ? n * (1.0f - t / 0.09f) * 0.45f : 0.0f;
       out = (v.lpState * 1.9f + crack) * env * 0.85f;
       break;
@@ -357,7 +369,6 @@ void audioTask(void* param) {
   size_t clipPos = 0;
 
   for (;;) {
-    // Check if a new voiceover clip was requested
     if (requestedClip >= 0) {
       activeClip = requestedClip;
       requestedClip = -1;
@@ -379,7 +390,6 @@ void audioTask(void* param) {
     if (anyAudio && i2sTxChan != nullptr) {
       for (int i = 0; i < 256; i++) {
         float mix = 0.0f;
-
         if (activeClip >= 0 && activeClip < 6) {
           if (clipPos < VOICE_CLIP_LENS[activeClip]) {
             mix += (decodeMuLaw(VOICE_CLIPS[activeClip][clipPos++]) / 32768.0f) * VOICE_VOLUME;
@@ -387,19 +397,15 @@ void audioTask(void* param) {
             activeClip = -1;
           }
         }
-
         for (int v = 0; v < MAX_SFX_VOICES; v++) {
           if (sfxVoices[v].type != SFX_NONE) {
             mix += renderSfxSample(sfxVoices[v]) * SFX_VOLUME;
           }
         }
-
-        // Soft limiter to prevent digital clipping when voice + SFX peak together
         if (mix > 0.95f)  mix = 0.95f;
         if (mix < -0.95f) mix = -0.95f;
         pcmBuf[i] = (int16_t)(mix * 32000.0f);
       }
-
       size_t written = 0;
       i2s_channel_write(i2sTxChan, pcmBuf, sizeof(pcmBuf), &written, pdMS_TO_TICKS(50));
     } else {
@@ -432,10 +438,10 @@ void initAudioI2S() {
   }
 }
 
-// ===================== VISUAL FX (PARTICLES, SHOCKWAVES, STRIKE ARCS) =====================
-static constexpr int MAX_PARTICLES  = 56;
+// ===================== VISUAL FX (PARTICLES, DUST, SHOCKWAVES, STRIKE ARCS) =====================
+static constexpr int MAX_PARTICLES  = 72;
 static constexpr int MAX_SHOCKWAVES = 6;
-static constexpr int MAX_ARCS       = 4;
+static constexpr int MAX_ARCS       = 5;
 Particle  particles[MAX_PARTICLES];
 Shockwave shockwaves[MAX_SHOCKWAVES];
 StrikeArc strikeArcs[MAX_ARCS];
@@ -449,13 +455,23 @@ void spawnParticle(float x, float y, float vx, float vy, float life, float r, ui
   }
 }
 
-void spawnBurst(float x, float y, int count, uint16_t col1, uint16_t col2, float speed = 110.0f, bool antiG = false) {
+void spawnBurst(float x, float y, int count, uint16_t col1, uint16_t col2, float speed = 115.0f, bool antiG = false) {
   for (int i = 0; i < count; i++) {
     float ang = random(0, 360) * 0.0174533f;
     float spd = random(30, 100) * (speed / 100.0f);
     float life = random(24, 64) / 100.0f;
     float r = random(2, 5);
     spawnParticle(x, y, cosf(ang) * spd, sinf(ang) * spd, life, r, (i % 2 == 0) ? col1 : col2, antiG);
+  }
+}
+
+void spawnDustPuff(float x, float y, int count, float dirBias = 0.0f) {
+  for (int i = 0; i < count; i++) {
+    float vx = dirBias + random(-35, 36);
+    float vy = -random(12, 42);
+    float life = random(25, 50) / 100.0f;
+    float r = random(2, 5);
+    spawnParticle(x + random(-6, 7), y - 2, vx, vy, life, r, tft.color565(135, 130, 145), true);
   }
 }
 
@@ -483,7 +499,7 @@ void updateFX(float dt) {
       particles[i].life -= dt;
       particles[i].x += particles[i].vx * dt;
       particles[i].y += particles[i].vy * dt;
-      particles[i].vy += (particles[i].antiGravity ? -42.0f : 115.0f) * dt;
+      particles[i].vy += (particles[i].antiGravity ? -35.0f : 115.0f) * dt;
     }
   }
   for (int i = 0; i < MAX_SHOCKWAVES; i++) {
@@ -501,19 +517,21 @@ void updateFX(float dt) {
 }
 
 void drawFX(float cameraX) {
-  // Sweeping Kung Fu crescent slash/kick arcs
   for (int i = 0; i < MAX_ARCS; i++) {
     if (strikeArcs[i].life > 0.0f) {
       float cx = strikeArcs[i].cx - cameraX;
       float cy = strikeArcs[i].cy;
       float r  = strikeArcs[i].radius;
-      const int steps = 7;
+      const int steps = 8;
       for (int s = 0; s < steps; s++) {
-        float a0 = lerpf(strikeArcs[i].startAng, strikeArcs[i].endAng, (float)s / steps);
-        float a1 = lerpf(strikeArcs[i].startAng, strikeArcs[i].endAng, (float)(s + 1) / steps);
-        int x0 = (int)(cx + cosf(a0) * r),       y0 = (int)(cy + sinf(a0) * r);
-        int x1 = (int)(cx + cosf(a1) * r),       y1 = (int)(cy + sinf(a1) * r);
-        int x2 = (int)(cx + cosf(a1) * (r - 6)), y2 = (int)(cy + sinf(a1) * (r - 6));
+        float t0 = (float)s / steps;
+        float t1 = (float)(s + 1) / steps;
+        float a0 = lerpf(strikeArcs[i].startAng, strikeArcs[i].endAng, t0);
+        float a1 = lerpf(strikeArcs[i].startAng, strikeArcs[i].endAng, t1);
+        float thick = 2.0f + sinf(t1 * PI) * 6.5f; // Tapered crescent blade!
+        int x0 = (int)(cx + cosf(a0) * r),           y0 = (int)(cy + sinf(a0) * r);
+        int x1 = (int)(cx + cosf(a1) * r),           y1 = (int)(cy + sinf(a1) * r);
+        int x2 = (int)(cx + cosf(a1) * (r - thick)), y2 = (int)(cy + sinf(a1) * (r - thick));
         canvas.fillTriangle(x0, y0, x1, y1, x2, y2, strikeArcs[i].color);
       }
     }
@@ -537,26 +555,40 @@ void drawFX(float cameraX) {
   }
 }
 
+// Radial anime action lines radiating from heavy impact points
+void drawActionLines(float ix, float iy, float intensity) {
+  if (intensity < 0.15f) return;
+  uint16_t lineCol = tft.color565(255, 245, 200);
+  for (int i = 0; i < 12; i++) {
+    float ang = (i * 0.5236f) + (intensity * 0.4f);
+    int r0 = (int)(26 + (1.0f - intensity) * 20);
+    int r1 = 155;
+    int x0 = (int)(ix + cosf(ang) * r0), y0 = (int)(iy + sinf(ang) * r0);
+    int x1 = (int)(ix + cosf(ang) * r1), y1 = (int)(iy + sinf(ang) * r1);
+    canvas.drawLine(x0, y0, x1, y1, lineCol);
+  }
+}
+
 // ===================== DRAWING HELPERS =====================
-void drawCapsule(float x0, float y0, float x1, float y1, float r, uint16_t color) {
+void drawTaperedLimb(float x0, float y0, float x1, float y1, float r0, float r1, uint16_t color) {
   float dx = x1 - x0;
   float dy = y1 - y0;
   float len = sqrtf(dx * dx + dy * dy);
   if (len < 0.5f) {
-    canvas.fillCircle((int)x0, (int)y0, (int)r, color);
+    canvas.fillCircle((int)x0, (int)y0, (int)r0, color);
     return;
   }
-  float nx = -dy / len * r;
-  float ny =  dx / len * r;
-  int ax = (int)roundf(x0 + nx), ay = (int)roundf(y0 + ny);
-  int bx = (int)roundf(x0 - nx), by = (int)roundf(y0 - ny);
-  int cx = (int)roundf(x1 - nx), cy = (int)roundf(y1 - ny);
-  int dxp = (int)roundf(x1 + nx), dyp = (int)roundf(y1 + ny);
+  float nx = -dy / len;
+  float ny =  dx / len;
+  int ax = (int)roundf(x0 + nx * r0), ay = (int)roundf(y0 + ny * r0);
+  int bx = (int)roundf(x0 - nx * r0), by = (int)roundf(y0 - ny * r0);
+  int cx = (int)roundf(x1 - nx * r1), cy = (int)roundf(y1 - ny * r1);
+  int dxp = (int)roundf(x1 + nx * r1), dyp = (int)roundf(y1 + ny * r1);
 
   canvas.fillTriangle(ax, ay, bx, by, cx, cy, color);
   canvas.fillTriangle(ax, ay, cx, cy, dxp, dyp, color);
-  canvas.fillCircle((int)roundf(x0), (int)roundf(y0), (int)roundf(r), color);
-  canvas.fillCircle((int)roundf(x1), (int)roundf(y1), (int)roundf(r), color);
+  canvas.fillCircle((int)roundf(x0), (int)roundf(y0), (int)roundf(r0), color);
+  canvas.fillCircle((int)roundf(x1), (int)roundf(y1), (int)roundf(r1), color);
 }
 
 void drawLightningBolt(int x0, int y0, int x1, int y1, uint16_t coreCol, uint16_t glowCol) {
@@ -576,22 +608,23 @@ void drawLightningBolt(int x0, int y0, int x1, int y1, uint16_t coreCol, uint16_
   }
 }
 
-Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, float cameraX, bool ghostMode = false) {
-  const float torsoLen    = 29.0f;
+// ghostLevel: 0 = solid hero, 1 = near ghost, 2 = faint far ghost
+Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, float cameraX, int ghostLevel = 0, bool chiGlow = false) {
+  const float torsoLen    = 30.0f;
   const float headRadius  = 9.0f;
-  const float upperArmLen = 17.0f;
-  const float forearmLen  = 16.0f;
-  const float thighLen    = 21.0f;
-  const float shinLen     = 20.0f;
-  const float standHipY   = GROUND_Y - (thighLen + shinLen) + 2.0f;
+  const float upperArmLen = 18.0f;
+  const float forearmLen  = 17.5f;
+  const float thighLen    = 22.5f;
+  const float shinLen     = 21.5f;
+  const float standHipY   = GROUND_Y - (thighLen + shinLen) + 3.0f;
   const float f = p.facing;
 
   Vec2 hip = { p.x - cameraX, standHipY - p.y };
 
-  if (!ghostMode) {
+  if (ghostLevel == 0) {
     float sScale = clampf(1.0f - (p.y / 100.0f), 0.30f, 1.05f);
     canvas.fillEllipse((int)hip.x, GROUND_Y + 4, (int)(22 * sScale), (int)(4 * sScale), tft.color565(8, 8, 14));
-    uint16_t floorGlow = isJesus ? tft.color565(120, 100, 45) : tft.color565(115, 22, 20);
+    uint16_t floorGlow = isJesus ? tft.color565(125, 105, 45) : tft.color565(120, 22, 20);
     canvas.drawFastHLine((int)(hip.x - 16 * sScale), GROUND_Y, (int)(32 * sScale), floorGlow);
   }
 
@@ -636,57 +669,69 @@ Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, float cameraX,
   rKnee    = rotatePoint(rKnee,    hip, p.bodyRot);
   rFoot    = rotatePoint(rFoot,    hip, p.bodyRot);
 
-  if (ghostMode) {
-    uint16_t gCol = isJesus ? tft.color565(92, 100, 122) : tft.color565(98, 22, 28);
-    drawCapsule(hip.x, hip.y, neck.x, neck.y, 2.4f, gCol);
+  if (ghostLevel > 0) {
+    uint16_t gCol = isJesus
+      ? ((ghostLevel == 1) ? tft.color565(125, 130, 155) : tft.color565(65, 70, 92))
+      : ((ghostLevel == 1) ? tft.color565(135, 30, 35)   : tft.color565(72, 16, 22));
+    drawTaperedLimb(hip.x, hip.y, neck.x, neck.y, 2.5f, 3.0f, gCol);
     canvas.fillCircle((int)head.x, (int)head.y, (int)(headRadius - 1), gCol);
-    drawCapsule(hip.x, hip.y, rKnee.x, rKnee.y, 2.2f, gCol);
-    drawCapsule(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.0f, gCol);
-    drawCapsule(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.0f, gCol);
-    drawCapsule(rElbow.x, rElbow.y, rHand.x, rHand.y, 1.8f, gCol);
+    drawTaperedLimb(hip.x, hip.y, rKnee.x, rKnee.y, 2.4f, 2.0f, gCol);
+    drawTaperedLimb(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.0f, 1.5f, gCol);
+    drawTaperedLimb(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.2f, 1.8f, gCol);
+    drawTaperedLimb(rElbow.x, rElbow.y, rHand.x, rHand.y, 1.8f, 1.4f, gCol);
     return rHand;
   }
 
   if (isJesus) {
-    uint16_t colBack  = tft.color565(195, 212, 235);
+    uint16_t colBack  = tft.color565(192, 210, 236);
     uint16_t colFront = tft.color565(255, 255, 255);
-    uint16_t colGold  = tft.color565(255, 215, 70);
-    uint16_t colSash  = tft.color565(215, 48, 60);
+    uint16_t colGold  = tft.color565(255, 218, 72);
+    uint16_t colSash  = tft.color565(220, 48, 60);
 
     float pulse = 0.5f + 0.5f * sinf(globalTime * 4.5f);
-    canvas.drawCircle((int)head.x, (int)head.y, (int)(headRadius + 12 + pulse * 3), tft.color565(65, 58, 35));
-    canvas.drawCircle((int)head.x, (int)head.y, (int)(headRadius + 6 + pulse * 2),  tft.color565(135, 115, 50));
+    canvas.drawCircle((int)head.x, (int)head.y, (int)(headRadius + 12 + pulse * 3), tft.color565(68, 60, 35));
+    canvas.drawCircle((int)head.x, (int)head.y, (int)(headRadius + 6 + pulse * 2),  tft.color565(140, 120, 52));
 
-    // Flowing martial-arts sash & robe tail
-    float w1 = sinf(globalTime * 6.5f) * 4.5f;
-    float w2 = sinf(globalTime * 6.5f - 1.2f) * 6.5f;
+    // Dynamic sash reacting to movement
+    float w1 = sinf(globalTime * 7.0f) * 5.0f;
+    float w2 = sinf(globalTime * 7.0f - 1.3f) * 7.0f;
     Vec2 sashMid = { hip.x - f * 15.0f, hip.y + 8.0f + w1 * 0.5f };
-    Vec2 sashEnd = { hip.x - f * 28.0f, hip.y + 18.0f + w2 };
-    drawCapsule(shoulder.x, shoulder.y + 4, hip.x, hip.y, 2.2f, colSash);
-    drawCapsule(hip.x, hip.y, sashMid.x, sashMid.y, 2.2f, colSash);
-    drawCapsule(sashMid.x, sashMid.y, sashEnd.x, sashEnd.y, 1.8f, colSash);
+    Vec2 sashEnd = { hip.x - f * 29.0f, hip.y + 18.0f + w2 };
+    drawTaperedLimb(shoulder.x, shoulder.y + 4, hip.x, hip.y, 2.4f, 2.0f, colSash);
+    drawTaperedLimb(hip.x, hip.y, sashMid.x, sashMid.y, 2.3f, 1.9f, colSash);
+    drawTaperedLimb(sashMid.x, sashMid.y, sashEnd.x, sashEnd.y, 1.9f, 1.2f, colSash);
 
-    // Back limbs
-    drawCapsule(hip.x, hip.y, lKnee.x, lKnee.y, 2.9f, colBack);
-    drawCapsule(lKnee.x, lKnee.y, lFoot.x, lFoot.y, 2.6f, colBack);
-    drawCapsule(shoulder.x, shoulder.y, lElbow.x, lElbow.y, 2.6f, colBack);
-    drawCapsule(lElbow.x, lElbow.y, lHand.x, lHand.y, 2.4f, colBack);
+    // Back limbs (tapered for sleek martial-arts silhouette)
+    drawTaperedLimb(hip.x, hip.y, lKnee.x, lKnee.y, 3.3f, 2.7f, colBack);
+    drawTaperedLimb(lKnee.x, lKnee.y, lFoot.x, lFoot.y, 2.7f, 2.1f, colBack);
+    drawTaperedLimb(shoulder.x, shoulder.y, lElbow.x, lElbow.y, 2.8f, 2.3f, colBack);
+    drawTaperedLimb(lElbow.x, lElbow.y, lHand.x, lHand.y, 2.3f, 1.9f, colBack);
 
-    // Torso & Head
-    drawCapsule(hip.x, hip.y, neck.x, neck.y, 3.6f, colFront);
+    // Torso (broad shoulders tapering to waist) & Head
+    drawTaperedLimb(hip.x, hip.y, neck.x, neck.y, 3.2f, 4.3f, colFront);
     canvas.fillCircle((int)head.x, (int)head.y, (int)headRadius, colFront);
+    // Subtle calm golden eye glint
+    canvas.fillCircle((int)(head.x + f * 3.5f), (int)(head.y - 1.0f), 1, tft.color565(255, 220, 80));
 
-    // Golden halo
+    // Double-ring golden halo
     int hx = (int)head.x;
     int hy = (int)(head.y - headRadius - 6 - pulse * 1.5f);
     canvas.drawEllipse(hx, hy, 13, 3, colGold);
-    canvas.drawEllipse(hx, hy - 1, 11, 3, tft.color565(255, 248, 190));
+    canvas.drawEllipse(hx, hy - 1, 11, 3, tft.color565(255, 248, 195));
 
-    // Front limbs (golden chi glow on hands/feet during strikes)
-    drawCapsule(hip.x, hip.y, rKnee.x, rKnee.y, 3.1f, colFront);
-    drawCapsule(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.7f, colFront);
-    drawCapsule(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.7f, colFront);
-    drawCapsule(rElbow.x, rElbow.y, rHand.x, rHand.y, 2.5f, colFront);
+    // Front limbs
+    drawTaperedLimb(hip.x, hip.y, rKnee.x, rKnee.y, 3.5f, 2.9f, colFront);
+    drawTaperedLimb(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.9f, 2.2f, colFront);
+    drawTaperedLimb(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 3.0f, 2.5f, colFront);
+    drawTaperedLimb(rElbow.x, rElbow.y, rHand.x, rHand.y, 2.5f, 2.0f, colFront);
+
+    // Golden Chi-charge glow on striking fist & foot!
+    if (chiGlow) {
+      canvas.fillCircle((int)rHand.x, (int)rHand.y, 5, colGold);
+      canvas.fillCircle((int)rHand.x, (int)rHand.y, 2, tft.color565(255, 255, 235));
+      canvas.fillCircle((int)rFoot.x, (int)rFoot.y, 5, colGold);
+      canvas.fillCircle((int)rFoot.x, (int)rFoot.y, 2, tft.color565(255, 255, 235));
+    }
   } else {
     uint16_t colBack  = tft.color565(135, 18, 28);
     uint16_t colFront = tft.color565(235, 38, 44);
@@ -694,41 +739,50 @@ Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, float cameraX,
     uint16_t colEmber = tft.color565(255, 205, 65);
 
     // Ragged shadow wing silhouette
-    float wingFlap = sinf(globalTime * 6.0f) * 5.0f;
-    Vec2 wTop = { shoulder.x - f * 23.0f, shoulder.y - 13.0f + wingFlap };
-    Vec2 wBot = { hip.x - f * 17.0f, hip.y + 8.0f + wingFlap * 0.4f };
-    canvas.fillTriangle((int)shoulder.x, (int)shoulder.y, (int)wTop.x, (int)wTop.y, (int)wBot.x, (int)wBot.y, tft.color565(68, 10, 18));
+    float wingFlap = sinf(globalTime * 6.5f) * 5.5f;
+    Vec2 wTop = { shoulder.x - f * 24.0f, shoulder.y - 14.0f + wingFlap };
+    Vec2 wBot = { hip.x - f * 18.0f, hip.y + 8.0f + wingFlap * 0.4f };
+    canvas.fillTriangle((int)shoulder.x, (int)shoulder.y, (int)wTop.x, (int)wTop.y, (int)wBot.x, (int)wBot.y, tft.color565(70, 10, 18));
 
     // Barbed waving tail
-    float tailWave = sinf(globalTime * 8.0f) * 6.0f;
+    float tailWave = sinf(globalTime * 8.5f) * 6.5f;
     Vec2 t1 = { hip.x - f * 12.0f, hip.y + 4.0f + tailWave * 0.4f };
-    Vec2 t2 = { hip.x - f * 24.0f, hip.y - 4.0f + tailWave };
-    drawCapsule(hip.x, hip.y, t1.x, t1.y, 1.8f, colBack);
-    drawCapsule(t1.x, t1.y, t2.x, t2.y, 1.5f, colFront);
+    Vec2 t2 = { hip.x - f * 25.0f, hip.y - 4.0f + tailWave };
+    drawTaperedLimb(hip.x, hip.y, t1.x, t1.y, 2.0f, 1.6f, colBack);
+    drawTaperedLimb(t1.x, t1.y, t2.x, t2.y, 1.6f, 1.2f, colFront);
     canvas.fillTriangle((int)t2.x, (int)t2.y - 4,
                         (int)t2.x, (int)t2.y + 4,
                         (int)(t2.x - f * 7.0f), (int)t2.y, colHorn);
 
     // Back limbs
-    drawCapsule(hip.x, hip.y, lKnee.x, lKnee.y, 2.9f, colBack);
-    drawCapsule(lKnee.x, lKnee.y, lFoot.x, lFoot.y, 2.6f, colBack);
-    drawCapsule(shoulder.x, shoulder.y, lElbow.x, lElbow.y, 2.6f, colBack);
-    drawCapsule(lElbow.x, lElbow.y, lHand.x, lHand.y, 2.4f, colBack);
+    drawTaperedLimb(hip.x, hip.y, lKnee.x, lKnee.y, 3.3f, 2.7f, colBack);
+    drawTaperedLimb(lKnee.x, lKnee.y, lFoot.x, lFoot.y, 2.7f, 2.1f, colBack);
+    drawTaperedLimb(shoulder.x, shoulder.y, lElbow.x, lElbow.y, 2.8f, 2.3f, colBack);
+    drawTaperedLimb(lElbow.x, lElbow.y, lHand.x, lHand.y, 2.3f, 1.9f, colBack);
 
     // Torso & Head
-    drawCapsule(hip.x, hip.y, neck.x, neck.y, 3.6f, colFront);
+    drawTaperedLimb(hip.x, hip.y, neck.x, neck.y, 3.2f, 4.4f, colFront);
     canvas.fillCircle((int)head.x, (int)head.y, (int)headRadius, colFront);
-    canvas.fillCircle((int)(head.x + f * 3.5f), (int)(head.y - 1.5f), 1, colEmber);
+    // Fierce glowing ember eye
+    canvas.drawLine((int)(head.x + f * 2.0f), (int)(head.y - 2.0f),
+                    (int)(head.x + f * 5.0f), (int)(head.y - 1.0f), colEmber);
 
     // Horns
-    drawCapsule(head.x - 4.0f, head.y - headRadius + 1.0f, head.x - 9.0f, head.y - headRadius - 9.0f, 1.8f, colHorn);
-    drawCapsule(head.x + 4.0f, head.y - headRadius + 1.0f, head.x + 9.0f, head.y - headRadius - 9.0f, 1.8f, colHorn);
+    drawTaperedLimb(head.x - 4.0f, head.y - headRadius + 1.0f, head.x - 10.0f, head.y - headRadius - 9.0f, 2.0f, 1.0f, colHorn);
+    drawTaperedLimb(head.x + 4.0f, head.y - headRadius + 1.0f, head.x + 10.0f, head.y - headRadius - 9.0f, 2.0f, 1.0f, colHorn);
 
     // Front limbs
-    drawCapsule(hip.x, hip.y, rKnee.x, rKnee.y, 3.1f, colFront);
-    drawCapsule(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.7f, colFront);
-    drawCapsule(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.7f, colFront);
-    drawCapsule(rElbow.x, rElbow.y, rHand.x, rHand.y, 2.5f, colFront);
+    drawTaperedLimb(hip.x, hip.y, rKnee.x, rKnee.y, 3.5f, 2.9f, colFront);
+    drawTaperedLimb(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.9f, 2.2f, colFront);
+    drawTaperedLimb(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 3.0f, 2.5f, colFront);
+    drawTaperedLimb(rElbow.x, rElbow.y, rHand.x, rHand.y, 2.5f, 2.0f, colFront);
+
+    if (chiGlow) {
+      canvas.fillCircle((int)rHand.x, (int)rHand.y, 5, colHorn);
+      canvas.fillCircle((int)rHand.x, (int)rHand.y, 2, colEmber);
+      canvas.fillCircle((int)rFoot.x, (int)rFoot.y, 5, colHorn);
+      canvas.fillCircle((int)rFoot.x, (int)rFoot.y, 2, colEmber);
+    }
   }
 
   return rHand;
@@ -736,63 +790,77 @@ Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, float cameraX,
 
 // ===================== KUNG FU POSE LIBRARY =====================
 Pose makeGuardPose(float x, float f, float breath) {
-  // Classic Kung Fu Wing Chun / Crane combat guard
   return {
     x, -5.0f + breath, f, 0.0f, 0.14f, -0.06f,
-    0.45f, 1.45f,    // back guard hand
-    1.05f, 1.15f,    // front lead palm
-   -0.46f, -0.22f,   // back stance leg
-    0.50f, -0.45f    // front bent knee
+    0.45f, 1.45f,  1.05f, 1.15f,
+   -0.46f, -0.22f, 0.50f, -0.45f
+  };
+}
+
+Pose makeBlockPose(float x, float f) {
+  // Crossed-arm Kung Fu defensive parry leaning back against impact!
+  return {
+    x, -9.0f, f, 0.0f, -0.22f, 0.10f,
+    0.95f, 1.55f,  1.15f, 1.45f,
+   -0.62f, -0.25f, 0.58f, -0.68f
+  };
+}
+
+Pose makeRecoilPose(float x, float f) {
+  // Hit stagger / chest knocked back!
+  return {
+    x, -6.0f, f, 0.0f, -0.42f, -0.25f,
+   -0.55f, 0.85f,  0.35f, 0.65f,
+   -0.55f, -0.20f, 0.45f, -0.35f
+  };
+}
+
+Pose makeCrouchLandPose(float x, float f) {
+  // Low superhero / martial arts squash landing!
+  return {
+    x, -18.0f, f, 0.0f, 0.36f, -0.15f,
+   -0.65f, 0.55f,  0.85f, 0.45f,
+   -0.78f, -1.25f, 0.88f, -1.45f
   };
 }
 
 Pose makePunchPose(float x, float f) {
   return {
-    x, -4.0f, f, 0.0f, 0.30f, -0.10f,
-   -0.40f, 1.65f,
-    1.56f, 0.04f,    // full straight palm/fist thrust!
-   -0.52f, -0.18f,
-    0.58f, -0.46f
+    x, -4.0f, f, 0.0f, 0.32f, -0.10f,
+   -0.45f, 1.68f,  1.58f, 0.04f,
+   -0.54f, -0.18f, 0.60f, -0.48f
   };
 }
 
 Pose makeHighKickPose(float x, float f) {
   return {
-    x, 3.0f, f, 0.0f, -0.48f, 0.16f,
-   -0.75f, 0.95f,
-    0.35f, 1.25f,
-   -0.14f, -0.10f,
-    2.22f, -0.04f    // explosive high roundhouse kick!
+    x, 3.0f, f, 0.0f, -0.50f, 0.16f,
+   -0.78f, 0.95f,  0.35f, 1.25f,
+   -0.14f, -0.10f, 2.26f, -0.04f
   };
 }
 
 Pose makeLowSweepPose(float x, float f) {
   return {
-    x, -20.0f, f, 0.0f, -0.42f, 0.10f,
-   -0.85f, 0.35f,
-    0.65f, 0.55f,
-   -0.95f, -1.45f,   // crouched support leg
-    1.55f, -0.05f    // extended low sweep kick!
+    x, -20.0f, f, 0.0f, -0.44f, 0.10f,
+   -0.85f, 0.35f,  0.65f, 0.55f,
+   -0.95f, -1.45f, 1.58f, -0.04f
   };
 }
 
 Pose makeFlyingKickPose(float x, float y, float f) {
   return {
-    x, y, f, 0.0f, -0.35f, 0.12f,
-   -0.85f, 0.75f,
-    0.75f, 0.85f,
-    0.95f, -1.75f,   // tucked knee
-    1.78f, -0.04f    // flying dragon kick!
+    x, y, f, 0.0f, -0.36f, 0.12f,
+   -0.88f, 0.75f,  0.75f, 0.85f,
+    0.98f, -1.78f, 1.82f, -0.04f
   };
 }
 
 Pose makeFlipPose(float x, float y, float f, float spin) {
   return {
-    x, y, f, spin, 0.50f, 0.25f,
-    0.75f, 1.30f,
-    0.85f, 1.35f,
-    1.35f, -1.90f,
-    1.25f, -1.85f
+    x, y, f, spin, 0.52f, 0.25f,
+    0.75f, 1.32f,  0.85f, 1.38f,
+    1.38f, -1.92f, 1.28f, -1.86f
   };
 }
 
@@ -816,12 +884,12 @@ const char* SCENE_SUBTITLES[SCENE_COUNT] = {
 };
 
 const float SCENE_DURATIONS[SCENE_COUNT] = {
-  4.0f,  // STANDOFF     (audio 3.23s)
-  4.6f,  // FIREBALL     (audio 3.37s)
-  5.6f,  // KUNGFU CLASH (audio 2.68s + extended martial arts choreography!)
-  4.2f,  // SURGE        (audio 3.41s)
-  4.6f,  // BEAM VICTORY (audio 3.20s)
-  4.4f   // PEACE        (audio 3.42s)
+  4.0f,  // STANDOFF
+  4.6f,  // FIREBALL
+  6.4f,  // KUNGFU CLASH (extended fluid martial arts duel!)
+  4.2f,  // SURGE
+  4.6f,  // BEAM VICTORY
+  4.4f   // PEACE
 };
 
 SceneId currentScene = SCENE_STANDOFF;
@@ -829,12 +897,16 @@ float sceneTime = 0.0f;
 float dawnFactor = 0.0f;
 float screenShake = 0.0f;
 float impactFlash = 0.0f;
+float impactX = 160.0f, impactY = 120.0f;
 float hitStopTimer = 0.0f;
 float camX = 0.0f;
 float lightningTimer = 0.0f;
-uint8_t fxMask = 0; // Up to 8 one-shot triggers per scene
+uint16_t fxMask = 0; // Up to 16 one-shot triggers per scene
 
-Pose prevJesusPose, prevSatanPose;
+// Fluid smoothed display poses + 2-slot ghost trail history
+Pose displayJesus, displaySatan;
+Pose jesusTrail[2], satanTrail[2];
+int trailTick = 0;
 
 static inline bool triggerOnce(uint8_t bit) {
   if (fxMask & (1u << bit)) return false;
@@ -993,6 +1065,11 @@ void setup() {
     canvas.createSprite(SCREEN_W, SCREEN_H);
   }
 
+  displayJesus = makeGuardPose(26.0f, 1.0f, 0.0f);
+  displaySatan = makeGuardPose(294.0f, -1.0f, 0.0f);
+  jesusTrail[0] = jesusTrail[1] = displayJesus;
+  satanTrail[0] = satanTrail[1] = displaySatan;
+
   initAudioI2S();
   triggerVoiceover((int)currentScene);
 
@@ -1007,18 +1084,17 @@ void loop() {
   smoothFps = lerpf(smoothFps, 1.0f / dt, 0.08f);
   float globalTime = millis() / 1000.0f;
 
-  // BOOT button skips to next act
   bool btn = digitalRead(PIN_BUTTON);
   if (lastBtnState == HIGH && btn == LOW) {
     nextScene();
   }
   lastBtnState = btn;
 
-  // Hit-stop freeze-frame for visceral Kung Fu impacts!
+  // Hit-stop freeze-frame on heavy Kung Fu impacts
   float animDt = dt;
   if (hitStopTimer > 0.0f) {
     hitStopTimer -= dt;
-    animDt = 0.0f; // Freeze characters briefly while sparks & shake remain!
+    animDt = 0.0f;
   }
 
   sceneTime += animDt;
@@ -1027,7 +1103,7 @@ void loop() {
   }
 
   screenShake    = fmaxf(0.0f, screenShake - dt * 19.0f);
-  impactFlash    = fmaxf(0.0f, impactFlash - dt * 4.2f);
+  impactFlash    = fmaxf(0.0f, impactFlash - dt * 4.4f);
   lightningTimer = fmaxf(0.0f, lightningTimer - dt);
 
   if (dawnFactor < 0.3f && lightningTimer <= 0.0f && random(0, 1000) < 10) {
@@ -1044,10 +1120,10 @@ void loop() {
     }
   }
 
-  // Target dawn & camera pan
+  // Target dawn & dynamic camera pan
   float targetDawn = 0.0f, targetCamX = 0.0f;
   if (currentScene == SCENE_FIREBALL)          targetCamX = (sceneTime < 1.5f) ? 10.0f : -8.0f;
-  else if (currentScene == SCENE_KUNGFU_CLASH) targetCamX = sinf(sceneTime * 2.2f) * 8.0f;
+  else if (currentScene == SCENE_KUNGFU_CLASH) targetCamX = sinf(sceneTime * 2.0f) * 9.0f;
   else if (currentScene == SCENE_SURGE)        targetCamX = 8.0f;
   else if (currentScene == SCENE_BEAM_VICTORY) {
     targetDawn = smoothstep((sceneTime - 1.1f) / 2.2f);
@@ -1059,218 +1135,263 @@ void loop() {
   camX       = lerpf(camX,       targetCamX, clampf(dt * 3.5f, 0.0f, 1.0f));
 
   float breath = sinf(globalTime * 3.5f) * 1.5f;
-  Pose jesus = makeGuardPose(80.0f,  1.0f, breath);
-  Pose satan = makeGuardPose(240.0f, -1.0f, breath);
+  Pose targetJesus = makeGuardPose(80.0f,  1.0f, breath);
+  Pose targetSatan = makeGuardPose(240.0f, -1.0f, breath);
 
   bool showSatan = true;
   bool showGhostJesus = false, showGhostSatan = false;
+  bool chiJesus = false, chiSatan = false;
   bool showShield = false, showFireball = false, showBeam = false, showDarkPillars = false;
   float fireballX = 210.0f, fireballY = 138.0f;
   float beamProgress = 0.0f, pillarHeight = 0.0f;
 
-  // ==================== 6-ACT KUNG FU CHOREOGRAPHY ====================
+  // ==================== 6-ACT KUNG FU CHOREOGRAPHY (v2) ====================
   if (currentScene == SCENE_STANDOFF) {
     float u = smoothstep(sceneTime / 1.05f);
-    jesus = makeGuardPose(lerpf(26.0f, 80.0f, u), 1.0f, breath);
-    satan = makeGuardPose(lerpf(294.0f, 240.0f, u), -1.0f, breath);
+    targetJesus = makeGuardPose(lerpf(26.0f, 80.0f, u), 1.0f, breath);
+    targetSatan = makeGuardPose(lerpf(294.0f, 240.0f, u), -1.0f, breath);
+    if (u < 0.8f && random(0, 100) < 35) {
+      spawnDustPuff(targetJesus.x - 10, GROUND_Y, 1, -18.0f);
+      spawnDustPuff(targetSatan.x + 10, GROUND_Y, 1,  18.0f);
+    }
 
-    if (sceneTime > 1.4f && sceneTime < 2.2f) {
-      // Satan snaps a fiery warm-up high kick + thunder!
-      float k = smoothstep((sceneTime - 1.4f) / 0.35f);
-      if (sceneTime > 1.85f) k = 1.0f - smoothstep((sceneTime - 1.85f) / 0.35f);
-      satan = lerpPose(makeGuardPose(240.0f, -1.0f, 0), makeHighKickPose(232.0f, -1.0f), k);
-      if (triggerOnce(0)) {
+    if (sceneTime > 1.4f && sceneTime < 2.25f) {
+      float k = sinf(clampf((sceneTime - 1.4f) / 0.85f, 0.0f, 1.0f) * PI);
+      targetSatan = lerpPose(makeGuardPose(240.0f, -1.0f, 0), makeHighKickPose(232.0f, -1.0f), k);
+      chiSatan = (k > 0.4f);
+      if (sceneTime > 1.68f && triggerOnce(0)) {
         triggerSfx(SFX_THUNDER);
-        spawnStrikeArc(228, 126, 26, 2.2f, 4.1f, 0.22f, tft.color565(255, 90, 40));
-        spawnBurst(216, 122, 12, tft.color565(255, 130, 35), tft.color565(255, 40, 40), 80.0f, true);
+        spawnStrikeArc(226, 126, 28, 2.1f, 4.2f, 0.24f, tft.color565(255, 90, 40));
+        spawnBurst(216, 122, 14, tft.color565(255, 130, 35), tft.color565(255, 40, 40), 85.0f, true);
         lightningTimer = 0.20f;
       }
     }
   } else if (currentScene == SCENE_FIREBALL) {
-    // 0.0-0.8s: Satan spinning kick launches fireball
-    // 0.8-2.1s: Jesus leaps in a 360° Kung Fu front flip over the fireball, then palm-blocks!
     if (sceneTime < 0.8f) {
       float u = smoothstep(sceneTime / 0.8f);
-      satan = lerpPose(makeGuardPose(240.0f, -1.0f, 0), makeHighKickPose(228.0f, -1.0f), u);
+      targetSatan = lerpPose(makeGuardPose(240.0f, -1.0f, 0), makeHighKickPose(228.0f, -1.0f), u);
+      chiSatan = (u > 0.5f);
       if (sceneTime > 0.55f && triggerOnce(0)) {
         triggerSfx(SFX_WHOOSH);
-        spawnStrikeArc(224, 130, 26, 2.1f, 4.0f, 0.20f, tft.color565(255, 110, 40));
+        spawnStrikeArc(224, 130, 28, 2.1f, 4.1f, 0.22f, tft.color565(255, 110, 40));
       }
     } else if (sceneTime < 2.35f) {
       float u = (sceneTime - 0.8f) / 1.55f;
-      satan = makeGuardPose(236.0f, -1.0f, breath);
+      targetSatan = makeGuardPose(236.0f, -1.0f, breath);
 
-      // First half: Jesus flips smoothly into defensive palm stance!
       if (u < 0.55f) {
         float fu = u / 0.55f;
         float arc = 4.0f * fu * (1.0f - fu);
-        jesus = makeFlipPose(lerpf(80.0f, 102.0f, fu), arc * 56.0f, 1.0f, smoothstep(fu) * 2.0f * PI);
+        targetJesus = makeFlipPose(lerpf(80.0f, 102.0f, fu), arc * 58.0f, 1.0f, smoothstep(fu) * 2.0f * PI);
         showGhostJesus = true;
-        if (triggerOnce(1)) triggerSfx(SFX_WHOOSH);
+        if (triggerOnce(1)) {
+          triggerSfx(SFX_WHOOSH);
+          spawnDustPuff(80.0f, GROUND_Y, 6, -15.0f);
+        }
       } else {
-        jesus = makePunchPose(102.0f, 1.0f); // Golden palm block!
+        if (triggerOnce(3)) spawnDustPuff(102.0f, GROUND_Y, 8, 0.0f);
+        targetJesus = makePunchPose(102.0f, 1.0f);
+        chiJesus = true;
         showShield = true;
       }
 
       showFireball = true;
       fireballX = lerpf(214.0f, 132.0f, u);
       fireballY = 138.0f + sinf(u * 14.0f) * 4.0f;
-      if (random(0, 100) < 55) {
+      if (random(0, 100) < 60) {
         spawnParticle(fireballX + 8, fireballY + random(-5, 6), random(15, 45), random(-22, 22), 0.30f, 2.6f, tft.color565(255, 120, 30), true);
       }
     } else {
-      jesus = makePunchPose(102.0f, 1.0f);
+      targetJesus = makePunchPose(102.0f, 1.0f);
+      chiJesus = true;
       showShield = (sceneTime < 3.4f);
       if (triggerOnce(2)) {
         triggerSfx(SFX_SHIELD);
-        spawnBurst(132.0f, 138.0f, 28, tft.color565(255, 235, 110), tft.color565(255, 85, 30), 150.0f, false);
-        spawnShockwave(132.0f, 138.0f, 46.0f, 0.42f, tft.color565(255, 225, 110));
+        spawnBurst(132.0f, 138.0f, 30, tft.color565(255, 235, 110), tft.color565(255, 85, 30), 155.0f, false);
+        spawnShockwave(132.0f, 138.0f, 48.0f, 0.42f, tft.color565(255, 225, 110));
+        impactX = 132.0f; impactY = 138.0f;
         screenShake = 6.0f;
-        impactFlash = 0.75f;
-        hitStopTimer = 0.06f;
+        impactFlash = 0.80f;
+        hitStopTimer = 0.065f;
       }
     }
   } else if (currentScene == SCENE_KUNGFU_CLASH) {
-    // === CENTERPIECE KUNG FU FIGHT SEQUENCE (5.6 seconds!) ===
-    // 0.0 - 0.75s : High-speed dash into center
-    // 0.75 - 1.55s: Rapid Kung Fu Jab-Cross-Parry Flurry (3 impacts!)
-    // 1.55 - 2.45s: Satan Low Sweep -> Jesus Acrobatic Flip Dodge over the sweep!
-    // 2.45 - 3.35s: Jesus High Roundhouse Kick vs Satan High Kick Clash!
-    // 3.35 - 4.45s: Mid-Air Flying Dragon Kick Clash in dead center (BIG HIT-STOP!)
-    // 4.45 - 5.60s: Acrobatic Backflip Separation to stances
-    if (sceneTime < 0.75f) {
-      float u = smoothstep(sceneTime / 0.75f);
+    // === FLUID 6.4s KUNG FU DUEL WITH BLOCKS, RECOILS & DUST ===
+    // 0.00 - 0.70s: Explosive Dash in with dust clouds
+    // 0.70 - 1.35s: Satan Punch -> Jesus X-Block & Slide-Back
+    // 1.35 - 2.00s: Jesus Counter Palm -> Satan Hit Recoil & Slide-Back!
+    // 2.00 - 2.95s: Satan Low Sweep -> Jesus 360° Flip Over & Crouch Landing
+    // 2.95 - 3.95s: Dual High Roundhouse Kick Clash (Hit-stop + Action Lines!)
+    // 3.95 - 5.15s: Mid-Air Flying Dragon Kick Collision (BIG Hit-stop!)
+    // 5.15 - 6.40s: Synchronized Backflip Separation + Superhero Crouch Land
+    if (sceneTime < 0.70f) {
+      float u = smoothstep(sceneTime / 0.70f);
       float run = sinf(sceneTime * 22.0f);
-      jesus = makeGuardPose(lerpf(80.0f, 136.0f, u), 1.0f, 0);
-      satan = makeGuardPose(lerpf(240.0f, 184.0f, u), -1.0f, 0);
-      jesus.lThigh =  run * 0.75f; jesus.rThigh = -run * 0.75f; jesus.torsoLean = 0.34f;
-      satan.lThigh =  run * 0.75f; satan.rThigh = -run * 0.75f; satan.torsoLean = 0.34f;
+      targetJesus = makeGuardPose(lerpf(80.0f, 136.0f, u), 1.0f, 0);
+      targetSatan = makeGuardPose(lerpf(240.0f, 184.0f, u), -1.0f, 0);
+      targetJesus.lThigh =  run * 0.75f; targetJesus.rThigh = -run * 0.75f; targetJesus.torsoLean = 0.35f;
+      targetSatan.lThigh =  run * 0.75f; targetSatan.rThigh = -run * 0.75f; targetSatan.torsoLean = 0.35f;
       showGhostJesus = showGhostSatan = true;
-      if (triggerOnce(0)) triggerSfx(SFX_WHOOSH);
-    } else if (sceneTime < 1.55f) {
-      // Rapid alternating Kung Fu punches & blocks
-      float fl = (sceneTime - 0.75f) / 0.80f;
-      float s = sinf(fl * 6.0f * PI);
-      jesus = lerpPose(makeGuardPose(136.0f, 1.0f, 0), makePunchPose(142.0f, 1.0f), fmaxf(0.0f, s));
-      satan = lerpPose(makeGuardPose(184.0f, -1.0f, 0), makePunchPose(178.0f, -1.0f), fmaxf(0.0f, -s));
-      if (sceneTime > 0.85f && triggerOnce(1)) {
-        triggerSfx(SFX_PUNCH);
-        spawnBurst(160, 134, 14, tft.color565(255, 245, 160), tft.color565(255, 95, 40), 120.0f);
-        spawnStrikeArc(152, 134, 22, -0.8f, 0.8f, 0.16f, tft.color565(255, 235, 130));
-        screenShake = 3.5f;
-      }
-      if (sceneTime > 1.15f && triggerOnce(2)) {
-        triggerSfx(SFX_PUNCH);
-        spawnBurst(160, 130, 14, tft.color565(255, 80, 40), tft.color565(255, 230, 120), 120.0f);
-        spawnStrikeArc(168, 130, 22, 2.3f, 3.9f, 0.16f, tft.color565(255, 75, 50));
-        screenShake = 3.5f;
-      }
-      if (sceneTime > 1.42f && triggerOnce(3)) {
-        triggerSfx(SFX_CLASH);
-        spawnBurst(160, 132, 18, tft.color565(255, 250, 200), tft.color565(255, 120, 40), 135.0f);
-        spawnShockwave(160, 132, 34.0f, 0.28f, tft.color565(255, 235, 150));
-        screenShake = 4.5f;
-      }
-    } else if (sceneTime < 2.45f) {
-      // Satan Low Sweep -> Jesus leaps in a 360° Kung Fu flip right over it!
-      float u = (sceneTime - 1.55f) / 0.90f;
-      satan = lerpPose(makeGuardPose(182.0f, -1.0f, 0), makeLowSweepPose(172.0f, -1.0f), sinf(u * PI));
-      float arc = 4.0f * u * (1.0f - u);
-      jesus = makeFlipPose(lerpf(136.0f, 126.0f, u), arc * 64.0f, 1.0f, smoothstep(u) * 2.0f * PI);
-      showGhostJesus = true;
-      if (triggerOnce(4)) {
+      if (triggerOnce(0)) {
         triggerSfx(SFX_WHOOSH);
-        spawnStrikeArc(162, 174, 24, 2.6f, 3.8f, 0.25f, tft.color565(255, 70, 40));
+        spawnDustPuff(85.0f, GROUND_Y, 6, -25.0f);
+        spawnDustPuff(235.0f, GROUND_Y, 6, 25.0f);
       }
-    } else if (sceneTime < 3.35f) {
-      // High Roundhouse Kick Exchange!
-      float u = (sceneTime - 2.45f) / 0.90f;
+    } else if (sceneTime < 1.35f) {
+      // Satan lunges with fiery strike -> Jesus X-blocks & slides back slightly
+      float u = (sceneTime - 0.70f) / 0.65f;
+      float s = sinf(u * PI);
+      targetSatan = lerpPose(makeGuardPose(184.0f, -1.0f, 0), makePunchPose(170.0f, -1.0f), s);
+      targetJesus = lerpPose(makeGuardPose(136.0f, 1.0f, 0),  makeBlockPose(126.0f, 1.0f),  s);
+      chiSatan = (s > 0.4f);
+      if (u > 0.35f && triggerOnce(1)) {
+        triggerSfx(SFX_PUNCH);
+        spawnBurst(150, 132, 18, tft.color565(255, 110, 40), tft.color565(255, 240, 160), 125.0f);
+        spawnStrikeArc(164, 132, 24, 2.3f, 4.0f, 0.18f, tft.color565(255, 80, 45));
+        spawnDustPuff(126, GROUND_Y, 5, -30.0f);
+        screenShake = 4.0f;
+      }
+    } else if (sceneTime < 2.00f) {
+      // Jesus snaps back with golden counter-palm -> Satan recoils & slides!
+      float u = (sceneTime - 1.35f) / 0.65f;
+      float s = sinf(u * PI);
+      targetJesus = lerpPose(makeGuardPose(130.0f, 1.0f, 0), makePunchPose(148.0f, 1.0f),  s);
+      targetSatan = lerpPose(makeGuardPose(180.0f, -1.0f, 0), makeRecoilPose(196.0f, -1.0f), s);
+      chiJesus = (s > 0.4f);
+      showGhostJesus = (s > 0.5f);
+      if (u > 0.35f && triggerOnce(2)) {
+        triggerSfx(SFX_PUNCH);
+        triggerSfx(SFX_SHIELD);
+        spawnBurst(170, 130, 22, tft.color565(255, 245, 160), tft.color565(255, 200, 70), 135.0f);
+        spawnStrikeArc(156, 130, 26, -0.9f, 0.9f, 0.20f, tft.color565(255, 240, 130));
+        spawnShockwave(170, 130, 36.0f, 0.30f, tft.color565(255, 235, 140));
+        spawnDustPuff(196, GROUND_Y, 7, 35.0f);
+        impactX = 170; impactY = 130;
+        screenShake = 5.0f;
+        impactFlash = 0.55f;
+        hitStopTimer = 0.055f;
+      }
+    } else if (sceneTime < 2.95f) {
+      // Satan recovers into Low Sweep -> Jesus flips 360° high over it!
+      float u = (sceneTime - 2.00f) / 0.95f;
+      targetSatan = lerpPose(makeGuardPose(184.0f, -1.0f, 0), makeLowSweepPose(170.0f, -1.0f), sinf(u * PI));
+      float arc = 4.0f * u * (1.0f - u);
+      targetJesus = makeFlipPose(lerpf(134.0f, 126.0f, u), arc * 68.0f, 1.0f, smoothstep(u) * 2.0f * PI);
+      showGhostJesus = true;
+      chiSatan = (u > 0.2f && u < 0.8f);
+      if (triggerOnce(3)) {
+        triggerSfx(SFX_WHOOSH);
+        spawnDustPuff(134, GROUND_Y, 6, -15.0f);
+        spawnStrikeArc(160, 174, 26, 2.5f, 3.8f, 0.26f, tft.color565(255, 70, 40));
+      }
+    } else if (sceneTime < 3.95f) {
+      // Dual High Roundhouse Kick Clash!
+      float u = (sceneTime - 2.95f) / 1.00f;
+      if (triggerOnce(4)) spawnDustPuff(126, GROUND_Y, 6, 0.0f);
       float k = sinf(u * PI);
-      jesus = lerpPose(makeGuardPose(130.0f, 1.0f, 0), makeHighKickPose(142.0f, 1.0f), k);
-      satan = lerpPose(makeGuardPose(190.0f, -1.0f, 0), makeHighKickPose(178.0f, -1.0f), k);
+      targetJesus = lerpPose(makeGuardPose(128.0f, 1.0f, 0), makeHighKickPose(142.0f, 1.0f), k);
+      targetSatan = lerpPose(makeGuardPose(192.0f, -1.0f, 0), makeHighKickPose(178.0f, -1.0f), k);
+      chiJesus = chiSatan = (k > 0.45f);
       if (u > 0.42f && triggerOnce(5)) {
         triggerSfx(SFX_CLASH);
-        spawnBurst(160, 120, 24, tft.color565(255, 245, 150), tft.color565(255, 65, 45), 145.0f);
-        spawnShockwave(160, 120, 46.0f, 0.36f, tft.color565(255, 245, 190));
-        spawnStrikeArc(148, 122, 28, -1.2f, 0.6f, 0.22f, tft.color565(255, 240, 130));
-        spawnStrikeArc(172, 122, 28, 2.5f, 4.3f, 0.22f, tft.color565(255, 75, 45));
+        spawnBurst(160, 118, 26, tft.color565(255, 245, 150), tft.color565(255, 65, 45), 150.0f);
+        spawnShockwave(160, 118, 48.0f, 0.36f, tft.color565(255, 245, 190));
+        spawnStrikeArc(148, 120, 30, -1.2f, 0.6f, 0.22f, tft.color565(255, 240, 130));
+        spawnStrikeArc(172, 120, 30, 2.5f, 4.3f, 0.22f, tft.color565(255, 75, 45));
+        impactX = 160; impactY = 118;
         screenShake = 6.0f;
         impactFlash = 0.80f;
         hitStopTimer = 0.07f;
       }
-    } else if (sceneTime < 4.45f) {
-      // Mid-Air Flying Dragon Kick Clash!
-      float u = (sceneTime - 3.35f) / 1.10f;
+    } else if (sceneTime < 5.15f) {
+      // Mid-Air Flying Dragon Kick Collision!
+      float u = (sceneTime - 3.95f) / 1.20f;
       float arc = 4.0f * u * (1.0f - u);
       float meet = sinf(u * PI);
-      jesus = makeFlyingKickPose(lerpf(126.0f, 146.0f, meet), arc * 52.0f, 1.0f);
-      satan = makeFlyingKickPose(lerpf(194.0f, 174.0f, meet), arc * 52.0f, -1.0f);
+      targetJesus = makeFlyingKickPose(lerpf(124.0f, 146.0f, meet), arc * 54.0f, 1.0f);
+      targetSatan = makeFlyingKickPose(lerpf(196.0f, 174.0f, meet), arc * 54.0f, -1.0f);
       showGhostJesus = showGhostSatan = true;
+      chiJesus = chiSatan = true;
       if (u > 0.44f && triggerOnce(6)) {
         triggerSfx(SFX_CLASH);
         triggerSfx(SFX_PUNCH);
-        spawnBurst(160, 96, 30, tft.color565(255, 252, 200), tft.color565(255, 85, 35), 160.0f);
-        spawnShockwave(160, 96, 54.0f, 0.42f, tft.color565(255, 250, 210));
-        screenShake = 7.0f;
-        impactFlash = 0.92f;
+        spawnBurst(160, 94, 34, tft.color565(255, 252, 200), tft.color565(255, 85, 35), 165.0f);
+        spawnShockwave(160, 94, 58.0f, 0.45f, tft.color565(255, 250, 210));
+        impactX = 160; impactY = 94;
+        screenShake = 7.5f;
+        impactFlash = 0.95f;
         lightningTimer = 0.18f;
-        hitStopTimer = 0.085f; // Classic Kung Fu impact freeze!
+        hitStopTimer = 0.09f;
       }
     } else {
-      // Acrobatic backflip separation!
-      float u = smoothstep((sceneTime - 4.45f) / 1.05f);
-      float arc = 4.0f * u * (1.0f - u);
-      jesus = makeFlipPose(lerpf(132.0f, 84.0f, u), arc * 42.0f, 1.0f, -u * 2.0f * PI);
-      satan = makeFlipPose(lerpf(188.0f, 238.0f, u), arc * 42.0f, -1.0f, u * 2.0f * PI);
-      showGhostJesus = showGhostSatan = (u < 0.85f);
-      if (triggerOnce(7)) triggerSfx(SFX_WHOOSH);
+      // Acrobatic backflip separation into low superhero crouch landing!
+      float u = (sceneTime - 5.15f) / 1.25f;
+      if (u < 0.72f) {
+        float fu = smoothstep(u / 0.72f);
+        float arc = 4.0f * fu * (1.0f - fu);
+        targetJesus = makeFlipPose(lerpf(132.0f, 84.0f, fu), arc * 44.0f, 1.0f, -fu * 2.0f * PI);
+        targetSatan = makeFlipPose(lerpf(188.0f, 238.0f, fu), arc * 44.0f, -1.0f, fu * 2.0f * PI);
+        showGhostJesus = showGhostSatan = true;
+        if (triggerOnce(7)) triggerSfx(SFX_WHOOSH);
+      } else {
+        float lu = smoothstep((u - 0.72f) / 0.28f);
+        targetJesus = lerpPose(makeCrouchLandPose(84.0f, 1.0f), makeGuardPose(84.0f, 1.0f, breath), lu);
+        targetSatan = lerpPose(makeCrouchLandPose(238.0f, -1.0f), makeGuardPose(238.0f, -1.0f, breath), lu);
+        if (triggerOnce(8)) {
+          spawnDustPuff(84.0f, GROUND_Y, 8, -10.0f);
+          spawnDustPuff(238.0f, GROUND_Y, 8, 10.0f);
+        }
+      }
     }
   } else if (currentScene == SCENE_SURGE) {
-    jesus = makeGuardPose(84.0f, 1.0f, breath);
-    satan = makeGuardPose(238.0f, -1.0f, breath);
+    targetJesus = makeGuardPose(84.0f, 1.0f, breath);
+    targetSatan = makeGuardPose(238.0f, -1.0f, breath);
 
     if (sceneTime < 0.95f) {
       float u = smoothstep(sceneTime / 0.95f);
-      satan = lerpPose(makeGuardPose(238.0f, -1.0f, 0), makeHighKickPose(234.0f, -1.0f), u);
-      satan.y = 4.0f * u * (1.0f - u) * 20.0f;
+      targetSatan = lerpPose(makeGuardPose(238.0f, -1.0f, 0), makeHighKickPose(234.0f, -1.0f), u);
+      targetSatan.y = 4.0f * u * (1.0f - u) * 20.0f;
     } else {
-      satan = makeLowSweepPose(234.0f, -1.0f); // Seismic ground-pound stance
+      targetSatan = makeLowSweepPose(234.0f, -1.0f);
+      chiSatan = true;
       showDarkPillars = true;
       pillarHeight = smoothstep((sceneTime - 0.95f) / 0.55f) * 58.0f;
       if (triggerOnce(0)) {
         triggerSfx(SFX_THUNDER);
-        spawnBurst(212.0f, GROUND_Y, 22, tft.color565(255, 95, 30), tft.color565(210, 20, 30), 110.0f, true);
-        spawnShockwave(212.0f, GROUND_Y - 4, 42.0f, 0.45f, tft.color565(255, 80, 35));
+        spawnBurst(212.0f, GROUND_Y, 24, tft.color565(255, 95, 30), tft.color565(210, 20, 30), 110.0f, true);
+        spawnShockwave(212.0f, GROUND_Y - 4, 44.0f, 0.45f, tft.color565(255, 80, 35));
+        spawnDustPuff(234.0f, GROUND_Y, 8, 0.0f);
         screenShake = 5.0f;
         lightningTimer = 0.22f;
       }
     }
 
     float rise = smoothstep((sceneTime - 0.75f) / 2.2f);
-    jesus.x = 84.0f;
-    jesus.y = lerpf(0.0f, 40.0f, rise);
-    jesus.lUpperArm = lerpf(0.45f, -1.35f, rise);
-    jesus.lForearm  = lerpf(1.45f, -0.15f, rise);
-    jesus.rUpperArm = lerpf(1.05f,  1.35f, rise);
-    jesus.rForearm  = lerpf(1.15f,  0.15f, rise);
-    jesus.lThigh    = lerpf(-0.46f, -0.18f, rise);
-    jesus.rThigh    = lerpf( 0.50f,  0.75f, rise); // Crane-style levitation knee!
-    jesus.rShin     = lerpf(-0.45f, -1.35f, rise);
+    targetJesus.x = 84.0f;
+    targetJesus.y = lerpf(0.0f, 40.0f, rise);
+    targetJesus.lUpperArm = lerpf(0.45f, -1.35f, rise);
+    targetJesus.lForearm  = lerpf(1.45f, -0.15f, rise);
+    targetJesus.rUpperArm = lerpf(1.05f,  1.35f, rise);
+    targetJesus.rForearm  = lerpf(1.15f,  0.15f, rise);
+    targetJesus.lThigh    = lerpf(-0.46f, -0.18f, rise);
+    targetJesus.rThigh    = lerpf( 0.50f,  0.75f, rise);
+    targetJesus.rShin     = lerpf(-0.45f, -1.35f, rise);
+    chiJesus = (rise > 0.35f);
 
     if (rise > 0.2f && random(0, 100) < 48) {
-      spawnParticle(jesus.x + random(-24, 25), GROUND_Y - jesus.y - 26 + random(-18, 18),
+      spawnParticle(targetJesus.x + random(-24, 25), GROUND_Y - targetJesus.y - 26 + random(-18, 18),
                     random(-12, 13), random(-32, -10), 0.65f, 2.2f, tft.color565(255, 240, 140), true);
     }
   } else if (currentScene == SCENE_BEAM_VICTORY) {
-    jesus.x = 84.0f;
-    jesus.y = lerpf(40.0f, 26.0f, smoothstep(sceneTime / 2.0f));
+    targetJesus.x = 84.0f;
+    targetJesus.y = lerpf(40.0f, 26.0f, smoothstep(sceneTime / 2.0f));
     float aim = smoothstep(sceneTime / 0.65f);
-    // Double-palm Kung Fu chi thrust!
-    jesus.torsoLean = lerpf(0.05f, 0.28f, aim);
-    jesus.lUpperArm = lerpf(-1.35f, 1.40f, aim);
-    jesus.lForearm  = 0.10f;
-    jesus.rUpperArm = lerpf(1.35f,  1.56f, aim);
-    jesus.rForearm  = 0.06f;
+    targetJesus.torsoLean = lerpf(0.05f, 0.28f, aim);
+    targetJesus.lUpperArm = lerpf(-1.35f, 1.40f, aim);
+    targetJesus.lForearm  = 0.10f;
+    targetJesus.rUpperArm = lerpf(1.35f,  1.56f, aim);
+    targetJesus.rForearm  = 0.06f;
+    chiJesus = true;
 
     if (sceneTime >= 0.75f) {
       showBeam = true;
@@ -1278,26 +1399,27 @@ void loop() {
 
       if (triggerOnce(0)) {
         triggerSfx(SFX_BEAM);
-        spawnBurst(116.0f, GROUND_Y - jesus.y - 46, 28, tft.color565(255, 255, 230), tft.color565(255, 215, 70), 140.0f, true);
-        spawnShockwave(116.0f, GROUND_Y - jesus.y - 46, 58.0f, 0.52f, tft.color565(255, 245, 180));
+        spawnBurst(116.0f, GROUND_Y - targetJesus.y - 46, 30, tft.color565(255, 255, 230), tft.color565(255, 215, 70), 145.0f, true);
+        spawnShockwave(116.0f, GROUND_Y - targetJesus.y - 46, 60.0f, 0.52f, tft.color565(255, 245, 180));
+        impactX = 116.0f; impactY = GROUND_Y - targetJesus.y - 46;
         screenShake = 6.5f;
         impactFlash = 0.95f;
-        hitStopTimer = 0.07f;
+        hitStopTimer = 0.075f;
       }
 
       float knock = smoothstep((sceneTime - 0.95f) / 1.85f);
-      satan = makeFlipPose(lerpf(238.0f, 390.0f, knock), sinf(knock * PI) * 38.0f, -1.0f, knock * 5.2f);
+      targetSatan = makeFlipPose(lerpf(238.0f, 395.0f, knock), sinf(knock * PI) * 38.0f, -1.0f, knock * 5.2f);
       showGhostSatan = (knock > 0.05f && knock < 0.85f);
 
       if (knock < 0.85f && random(0, 100) < 60) {
-        spawnParticle(satan.x - 10, GROUND_Y - satan.y - 42, random(-30, 55), random(-45, 20), 0.52f, 3.0f, tft.color565(255, 100, 45), true);
+        spawnParticle(targetSatan.x - 10, GROUND_Y - targetSatan.y - 42, random(-30, 55), random(-45, 20), 0.52f, 3.0f, tft.color565(255, 100, 45), true);
       }
-      if (satan.x > 360.0f) showSatan = false;
+      if (targetSatan.x > 360.0f) showSatan = false;
     }
   } else if (currentScene == SCENE_PEACE) {
     showSatan = false;
     float land = smoothstep(sceneTime / 1.25f);
-    jesus = {
+    targetJesus = {
       lerpf(84.0f, 160.0f, land),
       lerpf(26.0f, 0.0f, land),
       1.0f, 0.0f, 0.0f, 0.0f,
@@ -1311,10 +1433,22 @@ void loop() {
     }
   }
 
+  // Fluid pose damping (eliminates snapping between moves while keeping flips crisp!)
+  float blendRate = clampf(animDt * 22.0f, 0.0f, 1.0f);
+  if (animDt > 0.0f) {
+    displayJesus = lerpPose(displayJesus, targetJesus, blendRate);
+    displaySatan = lerpPose(displaySatan, targetSatan, blendRate);
+  }
+
   updateFX(dt);
 
   // ==================== RENDER FRAME ====================
   drawCinematicBackdrop(dawnFactor, globalTime, camX);
+
+  // Radial anime speed-lines on peak impacts
+  if (impactFlash > 0.25f) {
+    drawActionLines(impactX - camX, impactY, impactFlash);
+  }
 
   if (showDarkPillars) {
     for (int i = 0; i < 3; i++) {
@@ -1326,12 +1460,19 @@ void loop() {
     }
   }
 
-  if (showGhostJesus) drawCharacter(prevJesusPose, true,  globalTime, camX, true);
-  if (showGhostSatan && showSatan) drawCharacter(prevSatanPose, false, globalTime, camX, true);
+  // 2-layer fading motion-blur afterimages
+  if (showGhostJesus) {
+    drawCharacter(jesusTrail[1], true,  globalTime, camX, 2, false);
+    drawCharacter(jesusTrail[0], true,  globalTime, camX, 1, false);
+  }
+  if (showGhostSatan && showSatan) {
+    drawCharacter(satanTrail[1], false, globalTime, camX, 2, false);
+    drawCharacter(satanTrail[0], false, globalTime, camX, 1, false);
+  }
 
-  Vec2 jesusHand = drawCharacter(jesus, true, globalTime, camX, false);
+  Vec2 jesusHand = drawCharacter(displayJesus, true, globalTime, camX, 0, chiJesus);
   if (showSatan) {
-    drawCharacter(satan, false, globalTime, camX, false);
+    drawCharacter(displaySatan, false, globalTime, camX, 0, chiSatan);
   }
 
   if (showShield) {
@@ -1389,9 +1530,16 @@ void loop() {
 
   drawCinemaBarsAndText(smoothFps, fadeBlack);
 
+  // Update 2-frame motion trail ring buffer
   if (hitStopTimer <= 0.0f) {
-    prevJesusPose = jesus;
-    prevSatanPose = satan;
+    trailTick++;
+    if (trailTick >= 2) {
+      trailTick = 0;
+      jesusTrail[1] = jesusTrail[0];
+      jesusTrail[0] = displayJesus;
+      satanTrail[1] = satanTrail[0];
+      satanTrail[0] = displaySatan;
+    }
   }
 
   int shakeX = (screenShake > 0.3f) ? random(-(int)screenShake, (int)screenShake + 1) : 0;
