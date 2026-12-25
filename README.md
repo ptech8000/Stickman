@@ -1,57 +1,35 @@
-# ESP32-S3 + 2.0" ST7789 TFT SPI — Procedural Stickman Animation
+# ESP32-S3 + 2.0" ST7789 TFT SPI — Stickman Animation: Jesus vs Satan
 
-A smooth, flicker-free, 60 FPS procedural stickman animation for **ESP32-S3** and a **2.0" ST7789 (240×320) SPI TFT** display using **Arduino IDE** and **LovyanGFX**.
+A smooth, flicker-free, 60 FPS procedural stickman story animation (**Jesus vs Satan — Light Prevails**) for **ESP32-S3** and a **2.0" ST7789 (240×320) SPI TFT (GMT020-02-8P)** using **Arduino IDE** and **LovyanGFX**.
 
-## Features
-- **Double-buffered DMA rendering** (`LGFX_Sprite`) for zero flicker
-- **Articulated 2D stickman** with rounded limbs, flowing headband, ground shadow, dust puffs, and impact sparks
-- **5-move choreographed loop** with smooth pose transitions:
-  1. **Wave**
-  2. **Sprint** (with scrolling parallax mountains & speed lines)
-  3. **Parkour 360° Front Flip**
-  4. **Martial Arts Punch + High Kick Combo**
-  5. **Victory Dance**
-- **Interactive**: Press the onboard **BOOT** button (`GPIO 0`) to jump to the next animation anytime.
+## Scenes (6-Part Choreographed Loop)
+1. **THE STANDOFF** — Jesus (golden halo & light staff) faces Satan (horns, barbed tail & fiery trident).
+2. **FIERY STRIKE** — Satan hurls a fireball; Jesus calmly blocks it with a golden light shield.
+3. **LIGHT vs DARK** — Mid-arena clash with gold and crimson impact sparks & camera shake.
+4. **SHADOW SURGE** — Satan summons dark flame pillars while Jesus rises above them gathering golden light.
+5. **LIGHT PREVAILS** — A radiant beam and cross of light banishes Satan and turns the sky into a golden dawn.
+6. **VICTORY OF LIGHT** — Peaceful golden dawn with floating light motes before looping.
+
+Press the ESP32-S3 **BOOT** button (`GPIO 0`) anytime to skip to the next scene.
 
 ---
 
-## Wiring (ESP32-S3 → 2.0" ST7789 SPI TFT)
+## Wiring (GMT020-02-8P → ESP32-S3)
 
-| 2.0" TFT Pin | ESP32-S3 Pin | Notes |
-|---|---|---|
-| **VCC** | `3.3V` | Do not connect to 5V unless your module has a 5V regulator |
-| **GND** | `GND` | Common ground |
-| **SCL / SCK** | `GPIO 12` | Hardware SPI Clock |
-| **SDA / MOSI** | `GPIO 11` | Hardware SPI Data |
-| **RES / RST** | `GPIO 8` | Display Reset |
-| **DC / RS** | `GPIO 9` | Data / Command |
-| **CS** | `GPIO 10` | Chip Select *(if your module has no CS pin, see Troubleshooting)* |
-| **BLK / BL** | `GPIO 7` | Backlight *(or connect directly to `3.3V`)* |
-
-> You can remap any pin at the top of `esp32s3_stickman_tft/esp32s3_stickman_tft.ino`.
+| GMT020-02-8P Pin | ESP32-S3 Pin |
+|---|---|
+| `BL` | `GPIO 7` *(or `3.3V` directly)* |
+| `CS` | `GPIO 10` |
+| `DC` | `GPIO 9` |
+| `RST` | `GPIO 8` |
+| `SDA` | `GPIO 11` |
+| `SCL` | `GPIO 12` |
+| `VCC` | `3.3V` |
+| `GND` | `GND` |
 
 ---
 
 ## Arduino IDE Setup
-
-1. **Install ESP32 Board Support**:
-   - In Arduino IDE → **Boards Manager**, install **esp32** by Espressif Systems.
-   - Select **Tools → Board → ESP32S3 Dev Module** (or your specific ESP32-S3 board).
-2. **Install Library**:
-   - Open **Library Manager** (`Ctrl+Shift+I`), search for **`LovyanGFX`** (by *lovyan03*), and click **Install**.
-3. **Upload**:
-   - Open `esp32s3_stickman_tft/esp32s3_stickman_tft.ino`.
-   - Select your COM port and click **Upload**.
-
----
-
-## Troubleshooting
-
-- **Blank / white screen & module has no `CS` pin**:
-  - Set `#define PIN_TFT_CS -1` and `#define TFT_SPI_MODE 3` at the top of the `.ino` sketch.
-- **Colors look inverted (black looks white)**:
-  - Set `#define TFT_INVERT false`.
-- **Red and blue are swapped**:
-  - Set `#define TFT_RGB_ORDER true`.
-- **Upside down display**:
-  - Change `tft.setRotation(1);` to `tft.setRotation(3);` in `setup()`.
+1. Select **Tools → Board → ESP32S3 Dev Module** (`esp32` board package).
+2. Install **`LovyanGFX`** (by *lovyan03*) from Library Manager.
+3. Open `esp32s3_stickman_tft/esp32s3_stickman_tft.ino`, pick your COM port, and click **Upload**.
