@@ -114,6 +114,15 @@ struct Pose {
   float rThigh, rShin;
 };
 
+enum ActionState {
+  ACTION_WAVE = 0,
+  ACTION_RUN,
+  ACTION_FLIP,
+  ACTION_MARTIAL_ARTS,
+  ACTION_DANCE,
+  ACTION_COUNT
+};
+
 static inline float lerpf(float a, float b, float t) {
   return a + (b - a) * t;
 }
@@ -245,15 +254,6 @@ Vec2 rotatePoint(Vec2 p, Vec2 origin, float angle) {
 }
 
 // ===================== ANIMATION STATES =====================
-enum ActionState {
-  ACTION_WAVE = 0,
-  ACTION_RUN,
-  ACTION_FLIP,
-  ACTION_MARTIAL_ARTS,
-  ACTION_DANCE,
-  ACTION_COUNT
-};
-
 const char* ACTION_NAMES[ACTION_COUNT] = {
   "WAVE",
   "SPRINT",
