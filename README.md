@@ -1,20 +1,25 @@
-# ESP32-S3 + 2.0" ST7789 TFT SPI — Stickman Animation: Jesus vs Satan
+# ESP32-S3 + 2.0" ST7789 TFT SPI — Stickman Animation Collection
 
-A smooth, flicker-free, 60 FPS procedural stickman story animation (**Jesus vs Satan — Light Prevails**) for **ESP32-S3** and a **2.0" ST7789 (240×320) SPI TFT (GMT020-02-8P)** using **Arduino IDE** and **LovyanGFX**.
+A growing collection of smooth, flicker-free procedural stickman animations for **ESP32-S3** and a **2.0" ST7789 (240×320) SPI TFT (GMT020-02-8P)** with optional **MAX98357A I2S** audio/voiceover.
 
-## Scenes (6-Part Choreographed Loop)
-1. **THE STANDOFF** — Jesus (golden halo & light staff) faces Satan (horns, barbed tail & fiery trident).
-2. **FIERY STRIKE** — Satan hurls a fireball; Jesus calmly blocks it with a golden light shield.
-3. **LIGHT vs DARK** — Mid-arena clash with gold and crimson impact sparks & camera shake.
-4. **SHADOW SURGE** — Satan summons dark flame pillars while Jesus rises above them gathering golden light.
-5. **LIGHT PREVAILS** — A radiant beam and cross of light banishes Satan and turns the sky into a golden dawn.
-6. **VICTORY OF LIGHT** — Peaceful golden dawn with floating light motes before looping.
-
-Press the ESP32-S3 **BOOT** button (`GPIO 0`) anytime to skip to the next scene.
+Every animation lives in its own standalone Arduino sketch folder under `animations/` so nothing is ever overwritten.
 
 ---
 
-## Wiring (GMT020-02-8P → ESP32-S3)
+## Saved Animations
+
+| Animation | Folder | Highlights |
+|---|---|---|
+| **Jesus vs Satan** *(Cinematic Kung Fu + Voiceover)* | [`animations/jesus_vs_satan/`](animations/jesus_vs_satan/jesus_vs_satan.ino) | 6-act cinematic Kung Fu fight, 2.35:1 letterbox, volumetric god-rays, lightning, hit-stop, motion trails, live I2S SFX mixer + neural voiceover & subtitles |
+| **Stickman Showcase** | [`animations/stickman_showcase/`](animations/stickman_showcase/stickman_showcase.ino) | 5-move procedural loop: Wave, Sprint, Parkour 360° Flip, Kick Combo, and Victory Dance |
+
+> Press the ESP32-S3 **BOOT** button (`GPIO 0`) in any animation to skip to the next scene/move.
+
+---
+
+## Hardware Wiring
+
+### Display: 2.0" ST7789 SPI TFT (GMT020-02-8P → ESP32-S3)
 
 | GMT020-02-8P Pin | ESP32-S3 Pin |
 |---|---|
@@ -27,14 +32,14 @@ Press the ESP32-S3 **BOOT** button (`GPIO 0`) anytime to skip to the next scene.
 | `VCC` | `3.3V` |
 | `GND` | `GND` |
 
-### Audio Wiring (MAX98357A I2S Amp → ESP32-S3)
+### Audio (Optional): MAX98357A I2S Amp → ESP32-S3
 
 | MAX98357A Pin | ESP32-S3 Pin | Notes |
 |---|---|---|
 | `BCLK` | `GPIO 4` | I2S Bit Clock |
 | `LRC` | `GPIO 5` | I2S Left/Right Clock (WS) |
 | `DIN` | `GPIO 6` | I2S Data In |
-| `VIN` | `5V` (or `3.3V`) | `5V` gives louder speaker output |
+| `VIN` | `5V` *(or `3.3V`)* | `5V` gives louder speaker output |
 | `GND` | `GND` | Common ground |
 | `SD` / `GAIN` | *(unconnected)* | Defaults to 9 dB mono mix |
 
@@ -43,4 +48,4 @@ Press the ESP32-S3 **BOOT** button (`GPIO 0`) anytime to skip to the next scene.
 ## Arduino IDE Setup
 1. Select **Tools → Board → ESP32S3 Dev Module** (`esp32` board package).
 2. Install **`LovyanGFX`** (by *lovyan03*) from Library Manager.
-3. Open `esp32s3_stickman_tft/esp32s3_stickman_tft.ino`, pick your COM port, and click **Upload**.
+3. Open any `.ino` sketch inside `animations/<name>/`, select your COM port, and click **Upload**.
