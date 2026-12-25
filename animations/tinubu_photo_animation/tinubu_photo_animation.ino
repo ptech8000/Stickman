@@ -152,7 +152,7 @@ static inline int16_t decodeMuLaw(uint8_t u) {
 }
 
 void triggerVoiceover(int clipIndex) {
-  if (clipIndex < 0 || clipIndex >= 4) return;
+  if (clipIndex < 0 || clipIndex >= VOICE_CLIP_COUNT) return;
   stopCurrentClip = true;
   requestedClip = clipIndex;
 }
@@ -187,7 +187,7 @@ void audioTask(void* param) {
 
       for (int i = 0; i < 256; i++) {
         float mix = 0.0f;
-        if (activeClip >= 0 && activeClip < 4) {
+        if (activeClip >= 0 && activeClip < VOICE_CLIP_COUNT) {
           if (clipPos < VOICE_CLIP_LENS[activeClip]) {
             float v = (decodeMuLaw(VOICE_CLIPS[activeClip][clipPos++]) / 32768.0f);
             sumAbs += fabsf(v);
@@ -394,6 +394,21 @@ void drawFestiveSidePanels(float globalTime) {
   canvas.fillTriangle(tx, sy - 7, tx - 5, sy + 3, tx + 5, sy + 3, tft.color565(255, 235, 85));
   canvas.fillTriangle(tx, sy + 7, tx - 5, sy - 3, tx + 5, sy - 3, tft.color565(255, 235, 85));
 
+  // Cute steaming pot of Party Jollof below the Nigerian flag!
+  int jx = 40, jy = BANNER_Y - 12;
+  canvas.fillRoundRect(jx - 16, jy - 16, 32, 16, 5, tft.color565(34, 36, 44));
+  canvas.drawFastHLine(jx - 19, jy - 15, 38, tft.color565(150, 155, 165));
+  canvas.fillEllipse(jx, jy - 16, 13, 4, tft.color565(235, 78, 25)); // Spicy orange-red Jollof!
+  canvas.fillCircle(jx - 4, jy - 17, 2, tft.color565(255, 155, 45));
+  canvas.fillCircle(jx + 5, jy - 16, 2, tft.color565(255, 155, 45));
+  // Rising Jollof aroma steam swirls
+  for (int s = 0; s < 3; s++) {
+    float st = fmodf(globalTime * 0.9f + s * 0.33f, 1.0f);
+    int smx = jx - 6 + s * 6 + (int)(sinf(st * 6.0f) * 3.0f);
+    int smy = jy - 22 - (int)(st * 22.0f);
+    canvas.drawCircle(smx, smy, 2, tft.color565(200, 220, 210));
+  }
+
   // Falling golden holiday sparkles in side panels
   for (int i = 0; i < 10; i++) {
     int sx = (i < 5) ? (8 + (i * 15)) : (246 + ((i - 5) * 15));
@@ -402,15 +417,16 @@ void drawFestiveSidePanels(float globalTime) {
   }
 }
 
-const char* PART_SUBTITLES[4] = {
-  "Fellow Nigerians, I wish you a joyous Merry Christmas!",
-  "May this season bring love, unity & blessings to all.",
-  "Let us celebrate with gratitude, kindness & harmony.",
-  "Merry Christmas & Happy New Year! God bless Nigeria!"
+const char* PART_SUBTITLES[VOICE_CLIP_COUNT] = {
+  "Bring Jollof rice to the House of Assembly today!",
+  "No watery rice o! Firewood Jollof + big chicken!",
+  "Plate must full with meat, salad & plenty dodo!",
+  "Senate & Governors don ready spoons for Jollof!",
+  "Merry Christmas & Happy New Year, Nigeria!"
 };
 
-const float PART_DURATIONS[4] = {
-  7.0f, 6.5f, 5.9f, 6.8f
+const float PART_DURATIONS[VOICE_CLIP_COUNT] = {
+  8.2f, 6.7f, 7.3f, 7.2f, 7.4f
 };
 
 int currentPart = 0;
@@ -421,7 +437,7 @@ bool isBlinking = false;
 uint8_t fwMask = 0;
 
 void nextPart() {
-  currentPart = (currentPart + 1) % 4;
+  currentPart = (currentPart + 1) % VOICE_CLIP_COUNT;
   partTime = 0.0f;
   fwMask = 0;
   triggerVoiceover(currentPart);
