@@ -12,13 +12,17 @@
  * Press the ESP32-S3 BOOT button (GPIO 0) anytime to skip to the next scene.
  *
  * Library required: LovyanGFX (by lovyan03)
- * Wiring (GMT020-02-8P -> ESP32-S3):
+ * TFT Wiring (GMT020-02-8P -> ESP32-S3):
  *   BL->7, CS->10, DC->9, RST->8, SDA->11, SCL->12, VCC->3.3V, GND->GND
+ * Audio Wiring (MAX98357A I2S Amp -> ESP32-S3):
+ *   BCLK->4, LRC->5, DIN->6, VIN->5V (or 3.3V), GND->GND
  */
 
 #include <Arduino.h>
 #include <LovyanGFX.hpp>
 #include <math.h>
+#include "driver/i2s_std.h"
+#include "voiceover_data.h"
 
 // ===================== USER CONFIGURATION =====================
 #define PIN_TFT_SCLK   12
@@ -29,10 +33,17 @@
 #define PIN_TFT_BLK    7
 #define PIN_BUTTON     0     // ESP32-S3 BOOT button (active LOW)
 
+// MAX98357A I2S Amplifier Pins
+#define PIN_I2S_BCLK   4
+#define PIN_I2S_LRC    5
+#define PIN_I2S_DOUT   6     // Connect to DIN on MAX98357A
+#define VOICE_VOLUME   0.80f // 0.0f to 1.0f
+
 #define TFT_SPI_MODE   0     // 0 for 8-pin GMT020-02-8P (with CS)
 #define TFT_INVERT     true  // Set false if colors look inverted
 #define TFT_RGB_ORDER  false // Set true if red & blue are swapped
 #define SHOW_HUD       1     // Set 0 to hide scene title & FPS badge
+#define SHOW_SUBTITLES 1     // Set 0 to hide bottom voiceover captions
 // ==============================================================
 
 static constexpr int SCREEN_W = 320;
@@ -448,6 +459,93 @@ Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, bool drawWeapo
   return rHand;
 }
 
+// ===================== VOICEOVER I2S ENGINE (CORE 0) =====================
+static i2s_chan_handle_t i2sTxChan = nullptr;
+static volatile int requestedClip = -1;
+static volatile bool stopCurrentClip = false;
+
+static inline int16_t decodeMuLaw(uint8_t u) {
+  u = ~u;
+  int sign = u & 0x80;
+  int exp  = (u >> 4) & 0x07;
+  int mant = u & 0x0F;
+  int sample = ((mant << 3) + 0x84) << exp;
+  sample -= 0x84;
+  return (int16_t)(sign ? -sample : sample);
+}
+
+void triggerVoiceover(int clipIndex) {
+  if (clipIndex < 0 || clipIndex >= 6) return;
+  stopCurrentClip = true;
+  requestedClip = clipIndex;
+}
+
+void audioTask(void* param) {
+  (void)param;
+  static int16_t pcmBuf[256];
+
+  for (;;) {
+    int clip = requestedClip;
+    if (clip >= 0 && clip < 6 && i2sTxChan != nullptr) {
+      requestedClip = -1;
+      stopCurrentClip = false;
+
+      const uint8_t* data = VOICE_CLIPS[clip];
+      size_t len = VOICE_CLIP_LENS[clip];
+      size_t pos = 0;
+
+      while (pos < len && !stopCurrentClip) {
+        size_t chunk = len - pos;
+        if (chunk > 256) chunk = 256;
+        for (size_t i = 0; i < chunk; i++) {
+          pcmBuf[i] = (int16_t)(decodeMuLaw(data[pos + i]) * VOICE_VOLUME);
+        }
+        size_t written = 0;
+        i2s_channel_write(i2sTxChan, pcmBuf, chunk * sizeof(int16_t), &written, pdMS_TO_TICKS(100));
+        pos += chunk;
+      }
+
+      // Write a brief silence tail to keep the amp quiet between clips
+      memset(pcmBuf, 0, sizeof(pcmBuf));
+      size_t written = 0;
+      i2s_channel_write(i2sTxChan, pcmBuf, sizeof(pcmBuf), &written, pdMS_TO_TICKS(50));
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  }
+}
+
+void initAudioI2S() {
+  i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+  chan_cfg.auto_clear = true;
+  if (i2s_new_channel(&chan_cfg, &i2sTxChan, nullptr) != ESP_OK) {
+    Serial.println("I2S channel alloc failed");
+    return;
+  }
+
+  i2s_std_config_t std_cfg = {
+    .clk_cfg  = I2S_STD_CLK_DEFAULT_CONFIG(VOICE_SAMPLE_RATE),
+    .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
+    .gpio_cfg = {
+      .mclk = I2S_GPIO_UNUSED,
+      .bclk = (gpio_num_t)PIN_I2S_BCLK,
+      .ws   = (gpio_num_t)PIN_I2S_LRC,
+      .dout = (gpio_num_t)PIN_I2S_DOUT,
+      .din  = I2S_GPIO_UNUSED,
+      .invert_flags = {
+        .mclk_inv = false,
+        .bclk_inv = false,
+        .ws_inv   = false,
+      },
+    },
+  };
+
+  if (i2s_channel_init_std_mode(i2sTxChan, &std_cfg) == ESP_OK) {
+    i2s_channel_enable(i2sTxChan);
+    xTaskCreatePinnedToCore(audioTask, "voiceover", 4096, nullptr, 2, nullptr, 0);
+  }
+}
+
 // ===================== SCENE CHOREOGRAPHY =====================
 const char* SCENE_TITLES[SCENE_COUNT] = {
   "THE STANDOFF",
@@ -458,13 +556,22 @@ const char* SCENE_TITLES[SCENE_COUNT] = {
   "VICTORY OF LIGHT"
 };
 
+const char* SCENE_SUBTITLES[SCENE_COUNT] = {
+  "In the shadow of darkness, light stands unshaken.",
+  "Fury strikes with fire, yet faith shields the soul.",
+  "Shadow and light collide in the heart of the storm.",
+  "Darkness rises from below, as light ascends above.",
+  "One blinding ray of truth shatters the night forever!",
+  "Peace returns. The light has prevailed."
+};
+
 const float SCENE_DURATIONS[SCENE_COUNT] = {
-  3.5f,  // STANDOFF
-  4.2f,  // FIREBALL
-  4.4f,  // CLASH
-  3.6f,  // SURGE
-  4.6f,  // BEAM VICTORY
-  4.2f   // PEACE
+  4.0f,  // STANDOFF (audio 3.23s)
+  4.4f,  // FIREBALL (audio 3.37s)
+  4.4f,  // CLASH    (audio 2.68s)
+  4.2f,  // SURGE    (audio 3.41s)
+  4.6f,  // BEAM     (audio 3.20s)
+  4.4f   // PEACE    (audio 3.42s)
 };
 
 SceneId currentScene = SCENE_STANDOFF;
@@ -481,6 +588,7 @@ void nextScene() {
   currentScene = (SceneId)((currentScene + 1) % SCENE_COUNT);
   sceneTime = 0.0f;
   fx1Done = fx2Done = fx3Done = false;
+  triggerVoiceover((int)currentScene);
 }
 
 // Background with split Celestial vs Fiery sky that transforms to Golden Dawn
@@ -556,6 +664,19 @@ void drawHUD(float fps) {
   canvas.setCursor(SCREEN_W - 53, 14);
   canvas.printf("%2.0f FPS", fps);
 #endif
+
+#if SHOW_SUBTITLES
+  // Bottom voiceover subtitle bar
+  const char* sub = SCENE_SUBTITLES[currentScene];
+  int textW = (int)strlen(sub) * 6;
+  int sx = (SCREEN_W - textW) / 2;
+  if (sx < 4) sx = 4;
+  canvas.fillRect(0, GROUND_Y + 12, SCREEN_W, 24, tft.color565(10, 12, 20));
+  canvas.setTextColor(tft.color565(245, 240, 215));
+  canvas.setTextSize(1);
+  canvas.setCursor(sx, GROUND_Y + 20);
+  canvas.print(sub);
+#endif
 }
 
 // ===================== MAIN ARDUINO SETUP & LOOP =====================
@@ -581,6 +702,9 @@ void setup() {
     canvas.setColorDepth(8);
     canvas.createSprite(SCREEN_W, SCREEN_H);
   }
+
+  initAudioI2S();
+  triggerVoiceover((int)currentScene);
 
   lastMicros = micros();
 }

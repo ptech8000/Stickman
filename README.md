@@ -27,6 +27,17 @@ Press the ESP32-S3 **BOOT** button (`GPIO 0`) anytime to skip to the next scene.
 | `VCC` | `3.3V` |
 | `GND` | `GND` |
 
+### Audio Wiring (MAX98357A I2S Amp → ESP32-S3)
+
+| MAX98357A Pin | ESP32-S3 Pin | Notes |
+|---|---|---|
+| `BCLK` | `GPIO 4` | I2S Bit Clock |
+| `LRC` | `GPIO 5` | I2S Left/Right Clock (WS) |
+| `DIN` | `GPIO 6` | I2S Data In |
+| `VIN` | `5V` (or `3.3V`) | `5V` gives louder speaker output |
+| `GND` | `GND` | Common ground |
+| `SD` / `GAIN` | *(unconnected)* | Defaults to 9 dB mono mix |
+
 ---
 
 ## Arduino IDE Setup
