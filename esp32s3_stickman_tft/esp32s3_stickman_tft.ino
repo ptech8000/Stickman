@@ -1,17 +1,16 @@
 /*
- * ESP32-S3 + 2.0" ST7789 (240x320) SPI TFT — Stickman Animation: JESUS vs SATAN
+ * ESP32-S3 + 2.0" ST7789 (240x320) SPI TFT — CINEMATIC Stickman: JESUS vs SATAN
  *
- * A 6-scene choreographed 60 FPS stickman battle & story animation:
- *  1. THE STANDOFF  - Calm golden halo vs fiery trident
- *  2. FIERY STRIKE  - Satan hurls fireballs; Jesus blocks with a golden light shield
- *  3. LIGHT vs DARK - Mid-arena clash with gold & crimson sparks
- *  4. SHADOW SURGE  - Satan slams trident; Jesus rises and gathers golden light
- *  5. LIGHT PREVAILS- Radiant beam of light banishes darkness and turns sky to dawn
- *  6. VICTORY       - Peaceful golden dawn & floating light motes before looping
+ * Cinematic Edition features:
+ *  - 2.35:1 Widescreen letterbox framing with movie-style bottom subtitles
+ *  - Smooth multi-band atmospheric gradient sky + volumetric golden god-rays
+ *  - Forked crimson lightning bolts, parallax mountain silhouettes & floating ash/motes
+ *  - Expanding impact shockwaves, hit-flash bloom, camera pan & impact shake
+ *  - Motion-blur ghost trails, multi-segment flowing cloak/sash, glowing ground reflections
+ *  - Synchronized MAX98357A I2S neural voiceover on Core 0 + 50+ FPS render on Core 1
  *
  * Press the ESP32-S3 BOOT button (GPIO 0) anytime to skip to the next scene.
  *
- * Library required: LovyanGFX (by lovyan03)
  * TFT Wiring (GMT020-02-8P -> ESP32-S3):
  *   BL->7, CS->10, DC->9, RST->8, SDA->11, SCL->12, VCC->3.3V, GND->GND
  * Audio Wiring (MAX98357A I2S Amp -> ESP32-S3):
@@ -42,13 +41,15 @@
 #define TFT_SPI_MODE   0     // 0 for 8-pin GMT020-02-8P (with CS)
 #define TFT_INVERT     true  // Set false if colors look inverted
 #define TFT_RGB_ORDER  false // Set true if red & blue are swapped
-#define SHOW_HUD       1     // Set 0 to hide scene title & FPS badge
-#define SHOW_SUBTITLES 1     // Set 0 to hide bottom voiceover captions
+#define SHOW_FPS       0     // Set 1 to show FPS in top letterbox bar
+#define SHOW_SUBTITLES 1     // Set 0 to hide cinematic subtitles
 // ==============================================================
 
-static constexpr int SCREEN_W = 320;
-static constexpr int SCREEN_H = 240;
-static constexpr int GROUND_Y = 202;
+static constexpr int SCREEN_W   = 320;
+static constexpr int SCREEN_H   = 240;
+static constexpr int BAR_TOP_H  = 22;
+static constexpr int BAR_BOT_Y  = 208;
+static constexpr int GROUND_Y   = 188;
 
 class LGFX : public lgfx::LGFX_Device {
   lgfx::Panel_ST7789 _panel_instance;
@@ -60,9 +61,9 @@ public:
       auto cfg = _bus_instance.config();
       cfg.spi_host    = SPI2_HOST;
       cfg.spi_mode    = TFT_SPI_MODE;
-      cfg.freq_write  = 27000000; // 27 MHz (fast & rock-solid on jumper wires)
+      cfg.freq_write  = 27000000;
       cfg.freq_read   = 16000000;
-      cfg.spi_3wire   = false;    // Standard 4-wire SPI
+      cfg.spi_3wire   = false;
       cfg.use_lock    = true;
       cfg.dma_channel = SPI_DMA_CH_AUTO;
       cfg.pin_sclk    = PIN_TFT_SCLK;
@@ -106,14 +107,12 @@ struct Vec2 {
   float y;
 };
 
-// Joint angles in radians relative to character facing direction:
-// facing = +1 (looking right), -1 (looking left)
 struct Pose {
-  float x;          // World X position
-  float y;          // Height above standing ground (0 = standing)
+  float x;
+  float y;
   float facing;     // +1.0f = right, -1.0f = left
-  float bodyRot;    // Whole-body rotation (for tumbles/knocks)
-  float torsoLean;  // + leans forward in facing direction
+  float bodyRot;
+  float torsoLean;
   float headTilt;
   float lUpperArm, lForearm;
   float rUpperArm, rForearm;
@@ -130,6 +129,13 @@ struct Particle {
   bool antiGravity;
 };
 
+struct Shockwave {
+  float x, y;
+  float radius, maxRadius;
+  float life, maxLife;
+  uint16_t color;
+};
+
 enum SceneId {
   SCENE_STANDOFF = 0,
   SCENE_FIREBALL,
@@ -140,7 +146,7 @@ enum SceneId {
   SCENE_COUNT
 };
 
-// ===================== MATH HELPERS =====================
+// ===================== MATH & COLOR HELPERS =====================
 static inline float lerpf(float a, float b, float t) {
   return a + (b - a) * t;
 }
@@ -157,29 +163,11 @@ static inline float smoothstep(float t) {
 uint16_t lerpColor565(uint8_t r1, uint8_t g1, uint8_t b1,
                       uint8_t r2, uint8_t g2, uint8_t b2, float t) {
   t = clampf(t, 0.0f, 1.0f);
-  uint8_t r = (uint8_t)lerpf(r1, r2, t);
-  uint8_t g = (uint8_t)lerpf(g1, g2, t);
-  uint8_t b = (uint8_t)lerpf(b1, b2, t);
-  return tft.color565(r, g, b);
-}
-
-Pose lerpPose(const Pose& a, const Pose& b, float t) {
-  Pose r;
-  r.x         = lerpf(a.x,         b.x,         t);
-  r.y         = lerpf(a.y,         b.y,         t);
-  r.facing    = (t < 0.5f) ? a.facing : b.facing;
-  r.bodyRot   = lerpf(a.bodyRot,   b.bodyRot,   t);
-  r.torsoLean = lerpf(a.torsoLean, b.torsoLean, t);
-  r.headTilt  = lerpf(a.headTilt,  b.headTilt,  t);
-  r.lUpperArm = lerpf(a.lUpperArm, b.lUpperArm, t);
-  r.lForearm  = lerpf(a.lForearm,  b.lForearm,  t);
-  r.rUpperArm = lerpf(a.rUpperArm, b.rUpperArm, t);
-  r.rForearm  = lerpf(a.rForearm,  b.rForearm,  t);
-  r.lThigh    = lerpf(a.lThigh,    b.lThigh,    t);
-  r.lShin     = lerpf(a.lShin,     b.lShin,     t);
-  r.rThigh    = lerpf(a.rThigh,    b.rThigh,    t);
-  r.rShin     = lerpf(a.rShin,     b.rShin,     t);
-  return r;
+  return tft.color565(
+    (uint8_t)lerpf(r1, r2, t),
+    (uint8_t)lerpf(g1, g2, t),
+    (uint8_t)lerpf(b1, b2, t)
+  );
 }
 
 Vec2 rotatePoint(Vec2 p, Vec2 origin, float angle) {
@@ -191,9 +179,11 @@ Vec2 rotatePoint(Vec2 p, Vec2 origin, float angle) {
   return { origin.x + lx * c - ly * s, origin.y + lx * s + ly * c };
 }
 
-// ===================== PARTICLES =====================
-static constexpr int MAX_PARTICLES = 44;
-Particle particles[MAX_PARTICLES];
+// ===================== PARTICLES & SHOCKWAVES =====================
+static constexpr int MAX_PARTICLES  = 56;
+static constexpr int MAX_SHOCKWAVES = 6;
+Particle  particles[MAX_PARTICLES];
+Shockwave shockwaves[MAX_SHOCKWAVES];
 
 void spawnParticle(float x, float y, float vx, float vy, float life, float r, uint16_t col, bool antiG = false) {
   for (int i = 0; i < MAX_PARTICLES; i++) {
@@ -204,34 +194,59 @@ void spawnParticle(float x, float y, float vx, float vy, float life, float r, ui
   }
 }
 
-void spawnBurst(float x, float y, int count, uint16_t col1, uint16_t col2, float speed = 95.0f, bool antiG = false) {
+void spawnBurst(float x, float y, int count, uint16_t col1, uint16_t col2, float speed = 105.0f, bool antiG = false) {
   for (int i = 0; i < count; i++) {
     float ang = random(0, 360) * 0.0174533f;
     float spd = random(30, 100) * (speed / 100.0f);
-    float life = random(25, 65) / 100.0f;
+    float life = random(28, 70) / 100.0f;
     float r = random(2, 5);
     spawnParticle(x, y, cosf(ang) * spd, sinf(ang) * spd, life, r, (i % 2 == 0) ? col1 : col2, antiG);
   }
 }
 
-void updateParticles(float dt) {
+void spawnShockwave(float x, float y, float maxR, float life, uint16_t col) {
+  for (int i = 0; i < MAX_SHOCKWAVES; i++) {
+    if (shockwaves[i].life <= 0.0f) {
+      shockwaves[i] = {x, y, 4.0f, maxR, life, life, col};
+      return;
+    }
+  }
+}
+
+void updateFX(float dt) {
   for (int i = 0; i < MAX_PARTICLES; i++) {
     if (particles[i].life > 0.0f) {
       particles[i].life -= dt;
       particles[i].x += particles[i].vx * dt;
       particles[i].y += particles[i].vy * dt;
-      particles[i].vy += (particles[i].antiGravity ? -45.0f : 110.0f) * dt;
+      particles[i].vy += (particles[i].antiGravity ? -42.0f : 115.0f) * dt;
+    }
+  }
+  for (int i = 0; i < MAX_SHOCKWAVES; i++) {
+    if (shockwaves[i].life > 0.0f) {
+      shockwaves[i].life -= dt;
+      float u = 1.0f - clampf(shockwaves[i].life / shockwaves[i].maxLife, 0.0f, 1.0f);
+      shockwaves[i].radius = lerpf(4.0f, shockwaves[i].maxRadius, 1.0f - (1.0f - u) * (1.0f - u));
     }
   }
 }
 
-void drawParticles() {
+void drawFX(float camX) {
+  for (int i = 0; i < MAX_SHOCKWAVES; i++) {
+    if (shockwaves[i].life > 0.0f) {
+      int sx = (int)(shockwaves[i].x - camX);
+      int sy = (int)shockwaves[i].y;
+      int r  = (int)shockwaves[i].radius;
+      canvas.drawCircle(sx, sy, r, shockwaves[i].color);
+      if (r > 3) canvas.drawCircle(sx, sy, r - 2, shockwaves[i].color);
+    }
+  }
   for (int i = 0; i < MAX_PARTICLES; i++) {
     if (particles[i].life > 0.0f) {
       float ratio = clampf(particles[i].life / particles[i].maxLife, 0.0f, 1.0f);
       int r = (int)(particles[i].radius * ratio);
       if (r < 1) r = 1;
-      canvas.fillCircle((int)particles[i].x, (int)particles[i].y, r, particles[i].color);
+      canvas.fillCircle((int)(particles[i].x - camX), (int)particles[i].y, r, particles[i].color);
     }
   }
 }
@@ -258,7 +273,26 @@ void drawCapsule(float x0, float y0, float x1, float y1, float r, uint16_t color
   canvas.fillCircle((int)roundf(x1), (int)roundf(y1), (int)roundf(r), color);
 }
 
-// Draw a fiery trident held at hand position pointing along angle
+void drawLightningBolt(int x0, int y0, int x1, int y1, uint16_t coreCol, uint16_t glowCol) {
+  const int segs = 6;
+  int px = x0, py = y0;
+  for (int i = 1; i <= segs; i++) {
+    float t = (float)i / segs;
+    int nx = (int)lerpf(x0, x1, t) + ((i < segs) ? random(-14, 15) : 0);
+    int ny = (int)lerpf(y0, y1, t);
+    canvas.drawLine(px - 1, py, nx - 1, ny, glowCol);
+    canvas.drawLine(px + 1, py, nx + 1, ny, glowCol);
+    canvas.drawLine(px, py, nx, ny, coreCol);
+    // Occasional fork branch
+    if (i == 3) {
+      int bx = nx + random(-18, 19);
+      int by = ny + 22;
+      canvas.drawLine(nx, ny, bx, by, glowCol);
+    }
+    px = nx; py = ny;
+  }
+}
+
 void drawTrident(Vec2 hand, float angle, uint16_t shaftCol, uint16_t tipCol) {
   float dx = sinf(angle);
   float dy = cosf(angle);
@@ -266,9 +300,7 @@ void drawTrident(Vec2 hand, float angle, uint16_t shaftCol, uint16_t tipCol) {
   Vec2 head = { hand.x + dx * 30.0f, hand.y + dy * 30.0f };
   drawCapsule(base.x, base.y, head.x, head.y, 1.8f, shaftCol);
 
-  // Perpendicular vector for the 3 prongs
-  float px = -dy;
-  float py =  dx;
+  float px = -dy, py = dx;
   Vec2 crossL = { head.x - px * 8.0f, head.y - py * 8.0f };
   Vec2 crossR = { head.x + px * 8.0f, head.y + py * 8.0f };
   drawCapsule(crossL.x, crossL.y, crossR.x, crossR.y, 1.5f, tipCol);
@@ -281,44 +313,44 @@ void drawTrident(Vec2 hand, float angle, uint16_t shaftCol, uint16_t tipCol) {
   drawCapsule(crossR.x, crossR.y, tipR.x, tipR.y, 1.4f, tipCol);
 }
 
-// Draw a radiant golden staff/cross held in hand
 void drawLightStaff(Vec2 hand, float angle, float glowPulse) {
   float dx = sinf(angle);
   float dy = cosf(angle);
   Vec2 base = { hand.x - dx * 24.0f, hand.y - dy * 24.0f };
   Vec2 top  = { hand.x + dx * 32.0f, hand.y + dy * 32.0f };
-  uint16_t gold = tft.color565(255, 220, 95);
-  uint16_t bright = tft.color565(255, 250, 200);
+  uint16_t gold   = tft.color565(255, 215, 80);
+  uint16_t bright = tft.color565(255, 252, 215);
   drawCapsule(base.x, base.y, top.x, top.y, 2.0f, gold);
 
-  // Crossbar near top
   Vec2 barCenter = { hand.x + dx * 22.0f, hand.y + dy * 22.0f };
-  float px = -dy;
-  float py =  dx;
+  float px = -dy, py = dx;
   drawCapsule(barCenter.x - px * 9.0f, barCenter.y - py * 9.0f,
               barCenter.x + px * 9.0f, barCenter.y + py * 9.0f, 2.0f, gold);
+  canvas.drawCircle((int)barCenter.x, (int)barCenter.y, (int)(7 + glowPulse * 3.0f), tft.color565(180, 145, 55));
   canvas.fillCircle((int)barCenter.x, (int)barCenter.y, (int)(3 + glowPulse * 2.0f), bright);
 }
 
-// Render either Jesus (isJesus = true) or Satan (isJesus = false)
-// Returns right-hand position for FX anchoring
-Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, bool drawWeapon) {
-  const float torsoLen    = 31.0f;
-  const float headRadius  = 9.5f;
-  const float upperArmLen = 18.0f;
-  const float forearmLen  = 17.0f;
-  const float thighLen    = 22.0f;
-  const float shinLen     = 21.0f;
+// Render Jesus or Satan (supports optional ghostMode for cinematic motion-blur trails)
+Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, bool drawWeapon, float camX, bool ghostMode = false) {
+  const float torsoLen    = 29.0f;
+  const float headRadius  = 9.0f;
+  const float upperArmLen = 17.0f;
+  const float forearmLen  = 16.0f;
+  const float thighLen    = 21.0f;
+  const float shinLen     = 20.0f;
   const float standHipY   = GROUND_Y - (thighLen + shinLen) + 2.0f;
   const float f = p.facing;
 
-  Vec2 hip = { p.x, standHipY - p.y };
+  Vec2 hip = { p.x - camX, standHipY - p.y };
 
-  // Ground shadow
-  float sScale = clampf(1.0f - (p.y / 110.0f), 0.30f, 1.05f);
-  canvas.fillEllipse((int)hip.x, GROUND_Y + 4, (int)(20 * sScale), (int)(4 * sScale), tft.color565(10, 10, 18));
+  // Ground shadow + character rim glow on floor
+  if (!ghostMode) {
+    float sScale = clampf(1.0f - (p.y / 100.0f), 0.30f, 1.05f);
+    canvas.fillEllipse((int)hip.x, GROUND_Y + 4, (int)(22 * sScale), (int)(4 * sScale), tft.color565(8, 8, 14));
+    uint16_t floorGlow = isJesus ? tft.color565(120, 100, 45) : tft.color565(110, 22, 20);
+    canvas.drawFastHLine((int)(hip.x - 16 * sScale), GROUND_Y, (int)(32 * sScale), floorGlow);
+  }
 
-  // Joint calculations mirrored by facing f
   Vec2 neck = {
     hip.x + f * sinf(p.torsoLean) * torsoLen,
     hip.y - cosf(p.torsoLean) * torsoLen
@@ -348,7 +380,6 @@ Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, bool drawWeapo
   Vec2 rKnee = { hip.x   + f * sinf(rLegA) * thighLen, hip.y   + cosf(rLegA) * thighLen };
   Vec2 rFoot = { rKnee.x + f * sinf(rLegA + p.rShin) * shinLen, rKnee.y + cosf(rLegA + p.rShin) * shinLen };
 
-  // Apply whole-body rotation around hip
   neck     = rotatePoint(neck,     hip, p.bodyRot);
   shoulder = rotatePoint(shoulder, hip, p.bodyRot);
   head     = rotatePoint(head,     hip, p.bodyRot);
@@ -361,82 +392,105 @@ Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, bool drawWeapo
   rKnee    = rotatePoint(rKnee,    hip, p.bodyRot);
   rFoot    = rotatePoint(rFoot,    hip, p.bodyRot);
 
+  if (ghostMode) {
+    uint16_t gCol = isJesus ? tft.color565(90, 95, 115) : tft.color565(95, 22, 28);
+    drawCapsule(hip.x, hip.y, neck.x, neck.y, 2.5f, gCol);
+    canvas.fillCircle((int)head.x, (int)head.y, (int)(headRadius - 1), gCol);
+    drawCapsule(hip.x, hip.y, rKnee.x, rKnee.y, 2.2f, gCol);
+    drawCapsule(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.0f, gCol);
+    drawCapsule(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.0f, gCol);
+    drawCapsule(rElbow.x, rElbow.y, rHand.x, rHand.y, 1.8f, gCol);
+    return rHand;
+  }
+
   if (isJesus) {
-    uint16_t colBack  = tft.color565(205, 220, 240);
+    uint16_t colBack  = tft.color565(195, 212, 235);
     uint16_t colFront = tft.color565(255, 255, 255);
     uint16_t colGold  = tft.color565(255, 215, 70);
-    uint16_t colSash  = tft.color565(220, 55, 65);
+    uint16_t colSash  = tft.color565(215, 48, 60);
 
-    // Soft golden aura behind head & torso
-    float pulse = 0.5f + 0.5f * sinf(globalTime * 5.0f);
-    canvas.drawCircle((int)head.x, (int)head.y, (int)(headRadius + 7 + pulse * 3), tft.color565(120, 100, 40));
+    // Layered radiant aura behind Jesus
+    float pulse = 0.5f + 0.5f * sinf(globalTime * 4.5f);
+    canvas.drawCircle((int)head.x, (int)head.y, (int)(headRadius + 13 + pulse * 4), tft.color565(65, 58, 35));
+    canvas.drawCircle((int)head.x, (int)head.y, (int)(headRadius + 7 + pulse * 2),  tft.color565(135, 115, 50));
 
-    // Flowing robe/sash tail behind hip
-    float sway = sinf(globalTime * 4.5f) * 4.0f;
-    Vec2 sashMid = { hip.x - f * 12.0f, hip.y + 12.0f + sway * 0.4f };
-    Vec2 sashEnd = { hip.x - f * 22.0f, hip.y + 24.0f + sway };
+    // Flowing cinematic cloak & crimson sash
+    float w1 = sinf(globalTime * 4.5f) * 4.0f;
+    float w2 = sinf(globalTime * 4.5f - 1.2f) * 6.0f;
+    Vec2 cloakTop = { shoulder.x - f * 2.0f, shoulder.y + 2.0f };
+    Vec2 cloakMid = { hip.x - f * 15.0f, hip.y + 10.0f + w1 * 0.5f };
+    Vec2 cloakEnd = { hip.x - f * 28.0f, hip.y + 28.0f + w2 };
+    canvas.fillTriangle((int)cloakTop.x, (int)cloakTop.y,
+                        (int)hip.x,      (int)(hip.y + 12),
+                        (int)cloakEnd.x, (int)cloakEnd.y, tft.color565(155, 168, 195));
     drawCapsule(shoulder.x, shoulder.y + 4, hip.x, hip.y, 2.2f, colSash);
-    drawCapsule(hip.x, hip.y, sashMid.x, sashMid.y, 2.2f, colSash);
-    drawCapsule(sashMid.x, sashMid.y, sashEnd.x, sashEnd.y, 1.8f, colSash);
+    drawCapsule(hip.x, hip.y, cloakMid.x, cloakMid.y, 2.2f, colSash);
+    drawCapsule(cloakMid.x, cloakMid.y, cloakEnd.x, cloakEnd.y - 4, 1.8f, colSash);
 
     // Back limbs
-    drawCapsule(hip.x, hip.y, lKnee.x, lKnee.y, 3.0f, colBack);
-    drawCapsule(lKnee.x, lKnee.y, lFoot.x, lFoot.y, 2.6f, colBack);
-    drawCapsule(shoulder.x, shoulder.y, lElbow.x, lElbow.y, 2.6f, colBack);
-    drawCapsule(lElbow.x, lElbow.y, lHand.x, lHand.y, 2.4f, colBack);
+    drawCapsule(hip.x, hip.y, lKnee.x, lKnee.y, 2.8f, colBack);
+    drawCapsule(lKnee.x, lKnee.y, lFoot.x, lFoot.y, 2.5f, colBack);
+    drawCapsule(shoulder.x, shoulder.y, lElbow.x, lElbow.y, 2.5f, colBack);
+    drawCapsule(lElbow.x, lElbow.y, lHand.x, lHand.y, 2.3f, colBack);
 
     // Torso & Head
-    drawCapsule(hip.x, hip.y, neck.x, neck.y, 3.6f, colFront);
+    drawCapsule(hip.x, hip.y, neck.x, neck.y, 3.5f, colFront);
     canvas.fillCircle((int)head.x, (int)head.y, (int)headRadius, colFront);
 
-    // Floating golden halo above head
+    // Floating double-ring golden halo
     int hx = (int)head.x;
     int hy = (int)(head.y - headRadius - 6 - pulse * 1.5f);
-    canvas.drawEllipse(hx, hy, 12, 3, colGold);
-    canvas.drawEllipse(hx, hy - 1, 11, 3, tft.color565(255, 245, 175));
+    canvas.drawEllipse(hx, hy, 13, 3, colGold);
+    canvas.drawEllipse(hx, hy - 1, 11, 3, tft.color565(255, 248, 190));
 
     // Front limbs
-    drawCapsule(hip.x, hip.y, rKnee.x, rKnee.y, 3.2f, colFront);
-    drawCapsule(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.8f, colFront);
-    drawCapsule(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.8f, colFront);
-    drawCapsule(rElbow.x, rElbow.y, rHand.x, rHand.y, 2.5f, colFront);
+    drawCapsule(hip.x, hip.y, rKnee.x, rKnee.y, 3.0f, colFront);
+    drawCapsule(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.6f, colFront);
+    drawCapsule(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.6f, colFront);
+    drawCapsule(rElbow.x, rElbow.y, rHand.x, rHand.y, 2.4f, colFront);
 
     if (drawWeapon) {
       float staffAngle = f * (rArmA + p.rForearm) + p.bodyRot + 0.35f;
       drawLightStaff(rHand, staffAngle, pulse);
     }
   } else {
-    // SATAN (Crimson / Ember Darkness)
-    uint16_t colBack  = tft.color565(145, 22, 32);
-    uint16_t colFront = tft.color565(235, 42, 48);
-    uint16_t colHorn  = tft.color565(255, 130, 40);
-    uint16_t colEmber = tft.color565(255, 195, 55);
+    // SATAN (Crimson / Dark Shadow Silhouette with ragged bat-wing cloak)
+    uint16_t colBack  = tft.color565(135, 18, 28);
+    uint16_t colFront = tft.color565(235, 38, 44);
+    uint16_t colHorn  = tft.color565(255, 125, 35);
+    uint16_t colEmber = tft.color565(255, 205, 65);
 
-    // Barbed waving tail behind hip
-    float tailWave = sinf(globalTime * 7.0f) * 6.0f;
+    // Ragged shadow wing silhouette behind back
+    float wingFlap = sinf(globalTime * 5.0f) * 5.0f;
+    Vec2 wTop = { shoulder.x - f * 24.0f, shoulder.y - 14.0f + wingFlap };
+    Vec2 wBot = { hip.x - f * 18.0f, hip.y + 8.0f + wingFlap * 0.4f };
+    canvas.fillTriangle((int)shoulder.x, (int)shoulder.y, (int)wTop.x, (int)wTop.y, (int)wBot.x, (int)wBot.y, tft.color565(68, 10, 18));
+    canvas.drawLine((int)shoulder.x, (int)shoulder.y, (int)wTop.x, (int)wTop.y, colBack);
+
+    // Barbed waving tail
+    float tailWave = sinf(globalTime * 7.5f) * 6.0f;
     Vec2 t1 = { hip.x - f * 12.0f, hip.y + 4.0f + tailWave * 0.4f };
     Vec2 t2 = { hip.x - f * 24.0f, hip.y - 4.0f + tailWave };
     drawCapsule(hip.x, hip.y, t1.x, t1.y, 1.8f, colBack);
-    drawCapsule(t1.x, t1.y, t2.x, t2.y, 1.6f, colFront);
-    // Pointed arrow tip on tail
+    drawCapsule(t1.x, t1.y, t2.x, t2.y, 1.5f, colFront);
     canvas.fillTriangle((int)t2.x, (int)t2.y - 4,
                         (int)t2.x, (int)t2.y + 4,
                         (int)(t2.x - f * 7.0f), (int)t2.y, colHorn);
 
     // Back limbs
-    drawCapsule(hip.x, hip.y, lKnee.x, lKnee.y, 3.0f, colBack);
-    drawCapsule(lKnee.x, lKnee.y, lFoot.x, lFoot.y, 2.6f, colBack);
-    drawCapsule(shoulder.x, shoulder.y, lElbow.x, lElbow.y, 2.6f, colBack);
-    drawCapsule(lElbow.x, lElbow.y, lHand.x, lHand.y, 2.4f, colBack);
+    drawCapsule(hip.x, hip.y, lKnee.x, lKnee.y, 2.8f, colBack);
+    drawCapsule(lKnee.x, lKnee.y, lFoot.x, lFoot.y, 2.5f, colBack);
+    drawCapsule(shoulder.x, shoulder.y, lElbow.x, lElbow.y, 2.5f, colBack);
+    drawCapsule(lElbow.x, lElbow.y, lHand.x, lHand.y, 2.3f, colBack);
 
     // Torso & Head
-    drawCapsule(hip.x, hip.y, neck.x, neck.y, 3.6f, colFront);
+    drawCapsule(hip.x, hip.y, neck.x, neck.y, 3.5f, colFront);
     canvas.fillCircle((int)head.x, (int)head.y, (int)headRadius, colFront);
 
-    // Glowing eyes
+    // Glowing ember eye
     canvas.fillCircle((int)(head.x + f * 3.5f), (int)(head.y - 1.5f), 1, colEmber);
 
-    // Horns on head
+    // Horns
     Vec2 hBase1 = { head.x - 4.0f, head.y - headRadius + 1.0f };
     Vec2 hTip1  = { head.x - 9.0f, head.y - headRadius - 9.0f };
     Vec2 hBase2 = { head.x + 4.0f, head.y - headRadius + 1.0f };
@@ -445,14 +499,14 @@ Vec2 drawCharacter(const Pose& p, bool isJesus, float globalTime, bool drawWeapo
     drawCapsule(hBase2.x, hBase2.y, hTip2.x, hTip2.y, 1.8f, colHorn);
 
     // Front limbs
-    drawCapsule(hip.x, hip.y, rKnee.x, rKnee.y, 3.2f, colFront);
-    drawCapsule(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.8f, colFront);
-    drawCapsule(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.8f, colFront);
-    drawCapsule(rElbow.x, rElbow.y, rHand.x, rHand.y, 2.5f, colFront);
+    drawCapsule(hip.x, hip.y, rKnee.x, rKnee.y, 3.0f, colFront);
+    drawCapsule(rKnee.x, rKnee.y, rFoot.x, rFoot.y, 2.6f, colFront);
+    drawCapsule(shoulder.x, shoulder.y, rElbow.x, rElbow.y, 2.6f, colFront);
+    drawCapsule(rElbow.x, rElbow.y, rHand.x, rHand.y, 2.4f, colFront);
 
     if (drawWeapon) {
       float tridentAngle = f * (rArmA + p.rForearm) + p.bodyRot + (f * 0.45f);
-      drawTrident(rHand, tridentAngle, tft.color565(180, 30, 35), colEmber);
+      drawTrident(rHand, tridentAngle, tft.color565(170, 26, 30), colEmber);
     }
   }
 
@@ -505,7 +559,6 @@ void audioTask(void* param) {
         pos += chunk;
       }
 
-      // Write a brief silence tail to keep the amp quiet between clips
       memset(pcmBuf, 0, sizeof(pcmBuf));
       size_t written = 0;
       i2s_channel_write(i2sTxChan, pcmBuf, sizeof(pcmBuf), &written, pdMS_TO_TICKS(50));
@@ -518,10 +571,7 @@ void audioTask(void* param) {
 void initAudioI2S() {
   i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
   chan_cfg.auto_clear = true;
-  if (i2s_new_channel(&chan_cfg, &i2sTxChan, nullptr) != ESP_OK) {
-    Serial.println("I2S channel alloc failed");
-    return;
-  }
+  if (i2s_new_channel(&chan_cfg, &i2sTxChan, nullptr) != ESP_OK) return;
 
   i2s_std_config_t std_cfg = {
     .clk_cfg  = I2S_STD_CLK_DEFAULT_CONFIG(VOICE_SAMPLE_RATE),
@@ -532,11 +582,7 @@ void initAudioI2S() {
       .ws   = (gpio_num_t)PIN_I2S_LRC,
       .dout = (gpio_num_t)PIN_I2S_DOUT,
       .din  = I2S_GPIO_UNUSED,
-      .invert_flags = {
-        .mclk_inv = false,
-        .bclk_inv = false,
-        .ws_inv   = false,
-      },
+      .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false },
     },
   };
 
@@ -548,12 +594,12 @@ void initAudioI2S() {
 
 // ===================== SCENE CHOREOGRAPHY =====================
 const char* SCENE_TITLES[SCENE_COUNT] = {
-  "THE STANDOFF",
-  "FIERY STRIKE",
-  "LIGHT vs DARK",
-  "SHADOW SURGE",
-  "LIGHT PREVAILS",
-  "VICTORY OF LIGHT"
+  "ACT I  -  THE STANDOFF",
+  "ACT II  -  FIERY STRIKE",
+  "ACT III  -  LIGHT vs DARK",
+  "ACT IV  -  SHADOW SURGE",
+  "ACT V  -  LIGHT PREVAILS",
+  "FINALE  -  DAWN OF PEACE"
 };
 
 const char* SCENE_SUBTITLES[SCENE_COUNT] = {
@@ -576,107 +622,157 @@ const float SCENE_DURATIONS[SCENE_COUNT] = {
 
 SceneId currentScene = SCENE_STANDOFF;
 float sceneTime = 0.0f;
-float dawnFactor = 0.0f; // 0 = split dark/light sky, 1 = full golden dawn
+float dawnFactor = 0.0f;
 float screenShake = 0.0f;
+float impactFlash = 0.0f;
+float camX = 0.0f;
+float lightningTimer = 0.0f;
+bool fx1Done = false, fx2Done = false;
 
-// One-shot FX triggers per scene
-bool fx1Done = false;
-bool fx2Done = false;
-bool fx3Done = false;
+// Ghost trail history
+Pose prevJesusPose, prevSatanPose;
 
 void nextScene() {
   currentScene = (SceneId)((currentScene + 1) % SCENE_COUNT);
   sceneTime = 0.0f;
-  fx1Done = fx2Done = fx3Done = false;
+  fx1Done = fx2Done = false;
   triggerVoiceover((int)currentScene);
 }
 
-// Background with split Celestial vs Fiery sky that transforms to Golden Dawn
-void drawArenaBackground(float dawn, float globalTime) {
-  // Sky bands (left = celestial blue -> golden dawn, right = dark crimson -> golden dawn)
-  for (int row = 0; row < 4; row++) {
-    int y = row * 51;
-    uint16_t leftCol = lerpColor565(
-      14 + row * 6, 26 + row * 10, 58 + row * 12,
-      45 + row * 28, 95 + row * 26, 155 + row * 15, dawn
-    );
-    uint16_t rightCol = lerpColor565(
-      34 + row * 12, 10 + row * 4, 18 + row * 4,
-      65 + row * 32, 105 + row * 24, 150 + row * 12, dawn
-    );
-    uint16_t midCol = lerpColor565(
-      24 + row * 8, 18 + row * 6, 38 + row * 8,
-      55 + row * 30, 100 + row * 25, 152 + row * 14, dawn
-    );
+// ===================== CINEMATIC BACKGROUND & OVERLAYS =====================
+void drawCinematicBackdrop(float dawn, float globalTime, float cameraX) {
+  // 1. Smooth 4px-stepped split atmospheric sky gradient (Celestial Blue <-> Fiery Crimson -> Golden Dawn)
+  for (int y = BAR_TOP_H; y < GROUND_Y; y += 4) {
+    float v = (float)(y - BAR_TOP_H) / (float)(GROUND_Y - BAR_TOP_H); // 0 top -> 1 horizon
 
-    canvas.fillRect(0,   y, 120, 51, leftCol);
-    canvas.fillRect(120, y, 80,  51, midCol);
-    canvas.fillRect(200, y, 120, 51, rightCol);
-  }
+    // Left (Celestial) -> Golden Sunrise
+    uint8_t lR = (uint8_t)lerpf(10 + v * 28,  45 + v * 165, dawn);
+    uint8_t lG = (uint8_t)lerpf(18 + v * 36,  82 + v * 125, dawn);
+    uint8_t lB = (uint8_t)lerpf(46 + v * 52, 138 + v * 45,  dawn);
 
-  // Rising golden sun / radiance during victory
-  if (dawn > 0.15f) {
-    int sunY = (int)lerpf(210, 88, dawn);
-    int sunR = (int)(16 + dawn * 24);
-    canvas.fillCircle(90, sunY, sunR + 10, tft.color565(180, 150, 70));
-    canvas.fillCircle(90, sunY, sunR, tft.color565(255, 230, 130));
-    canvas.fillCircle(90, sunY, sunR / 2, tft.color565(255, 252, 220));
-  }
+    // Center Blend
+    uint8_t mR = (uint8_t)lerpf(22 + v * 42,  65 + v * 155, dawn);
+    uint8_t mG = (uint8_t)lerpf(14 + v * 22,  86 + v * 115, dawn);
+    uint8_t mB = (uint8_t)lerpf(30 + v * 28, 128 + v * 40,  dawn);
 
-  // Distant silhouette hills
-  uint16_t hillL = lerpColor565(16, 26, 48, 36, 58, 86, dawn);
-  uint16_t hillR = lerpColor565(42, 14, 20, 42, 62, 86, dawn);
-  canvas.fillTriangle(-10, GROUND_Y, 75, 142, 165, GROUND_Y, hillL);
-  canvas.fillTriangle(155, GROUND_Y, 245, 136, 330, GROUND_Y, hillR);
+    // Right (Volcanic Crimson) -> Golden Sunrise
+    uint8_t rR = (uint8_t)lerpf(32 + v * 75,  78 + v * 145, dawn);
+    uint8_t rG = (uint8_t)lerpf(8  + v * 16,  88 + v * 105, dawn);
+    uint8_t rB = (uint8_t)lerpf(14 + v * 14, 120 + v * 35,  dawn);
 
-  // Subtle stars / ambient motes
-  for (int i = 0; i < 10; i++) {
-    int sx = (i * 37 + 19) % SCREEN_W;
-    int sy = 26 + ((i * 29) % 90);
-    if ((int)(globalTime * 3.0f + i) % 3 != 0) {
-      uint16_t dotCol = (sx < 160 || dawn > 0.5f)
-                          ? tft.color565(255, 240, 175)
-                          : tft.color565(255, 100, 60);
-      canvas.drawPixel(sx, sy, dotCol);
+    // Apply brief white-gold impact flash wash
+    if (impactFlash > 0.02f) {
+      lR = (uint8_t)lerpf(lR, 255, impactFlash * 0.7f);
+      lG = (uint8_t)lerpf(lG, 245, impactFlash * 0.7f);
+      lB = (uint8_t)lerpf(lB, 210, impactFlash * 0.7f);
+      mR = (uint8_t)lerpf(mR, 255, impactFlash * 0.7f);
+      mG = (uint8_t)lerpf(mG, 240, impactFlash * 0.7f);
+      mB = (uint8_t)lerpf(mB, 200, impactFlash * 0.7f);
+      rR = (uint8_t)lerpf(rR, 255, impactFlash * 0.7f);
+      rG = (uint8_t)lerpf(rG, 235, impactFlash * 0.7f);
+      rB = (uint8_t)lerpf(rB, 195, impactFlash * 0.7f);
     }
+
+    int split1 = 112 - (int)(cameraX * 0.3f);
+    int split2 = 208 - (int)(cameraX * 0.3f);
+    canvas.fillRect(0,      y, split1,           4, tft.color565(lR, lG, lB));
+    canvas.fillRect(split1, y, split2 - split1,  4, tft.color565(mR, mG, mB));
+    canvas.fillRect(split2, y, SCREEN_W - split2, 4, tft.color565(rR, rG, rB));
   }
 
-  // Ground plane
-  uint16_t gCol = lerpColor565(20, 18, 28, 34, 46, 58, dawn);
-  uint16_t lineCol = lerpColor565(190, 160, 120, 255, 225, 120, dawn);
-  canvas.fillRect(0, GROUND_Y, SCREEN_W, SCREEN_H - GROUND_Y, gCol);
-  canvas.drawFastHLine(0, GROUND_Y, SCREEN_W, lineCol);
+  // 2. Volumetric Golden God-Rays slanting from upper-left
+  uint16_t rayCol = lerpColor565(42, 56, 86, 255, 222, 130, 0.35f + dawn * 0.55f);
+  int rayShift = (int)(sinf(globalTime * 0.7f) * 8.0f - cameraX * 0.2f);
+  canvas.fillTriangle(12 + rayShift, BAR_TOP_H, 48 + rayShift, BAR_TOP_H, 118 + rayShift, GROUND_Y, rayCol);
+  canvas.fillTriangle(64 + rayShift, BAR_TOP_H, 92 + rayShift, BAR_TOP_H, 178 + rayShift, GROUND_Y, rayCol);
+  if (dawn > 0.25f) {
+    canvas.fillTriangle(120 + rayShift, BAR_TOP_H, 165 + rayShift, BAR_TOP_H, 275 + rayShift, GROUND_Y, rayCol);
+  }
+
+  // 3. Rising Golden Sun during Dawn/Peace
+  if (dawn > 0.12f) {
+    int sunX = 88 - (int)(cameraX * 0.25f);
+    int sunY = (int)lerpf(GROUND_Y + 12, 84, dawn);
+    int sunR = (int)(14 + dawn * 24);
+    canvas.fillCircle(sunX, sunY, sunR + 12, tft.color565(210, 170, 80));
+    canvas.fillCircle(sunX, sunY, sunR,      tft.color565(255, 232, 135));
+    canvas.fillCircle(sunX, sunY, sunR / 2,  tft.color565(255, 254, 230));
+  }
+
+  // 4. Forked Crimson Lightning on Satan's side during dark scenes
+  if (dawn < 0.35f && lightningTimer > 0.0f) {
+    int lx = 248 - (int)(cameraX * 0.4f);
+    drawLightningBolt(lx, BAR_TOP_H, lx + random(-24, 25), GROUND_Y - 30,
+                      tft.color565(255, 230, 200), tft.color565(255, 65, 55));
+  }
+
+  // 5. Parallax Layered Mountain Silhouettes (Far + Near)
+  int farShift  = (int)(cameraX * 0.25f);
+  int nearShift = (int)(cameraX * 0.55f);
+  uint16_t farL  = lerpColor565(18, 28, 52, 62, 82, 112, dawn);
+  uint16_t farR  = lerpColor565(48, 16, 22, 72, 84, 110, dawn);
+  uint16_t nearL = lerpColor565(12, 18, 34, 34, 48, 68, dawn);
+  uint16_t nearR = lerpColor565(28, 10, 16, 38, 50, 68, dawn);
+
+  // Far peaks
+  canvas.fillTriangle(-20 - farShift, GROUND_Y,  65 - farShift, 118, 155 - farShift, GROUND_Y, farL);
+  canvas.fillTriangle(125 - farShift, GROUND_Y, 210 - farShift, 126, 295 - farShift, GROUND_Y, farR);
+  canvas.fillTriangle(220 - farShift, GROUND_Y, 290 - farShift, 112, 360 - farShift, GROUND_Y, farR);
+
+  // Near jagged ridges
+  canvas.fillTriangle(-30 - nearShift, GROUND_Y,  45 - nearShift, 146, 125 - nearShift, GROUND_Y, nearL);
+  canvas.fillTriangle(195 - nearShift, GROUND_Y, 265 - nearShift, 142, 355 - nearShift, GROUND_Y, nearR);
+
+  // 6. Ground Plane + Horizon Rim Light
+  uint16_t groundTop = lerpColor565(22, 18, 28, 42, 52, 64, dawn);
+  uint16_t groundBot = lerpColor565(10, 10, 16, 18, 24, 32, dawn);
+  canvas.fillRect(0, GROUND_Y,     SCREEN_W, 10, groundTop);
+  canvas.fillRect(0, GROUND_Y + 10, SCREEN_W, BAR_BOT_Y - (GROUND_Y + 10), groundBot);
+
+  uint16_t rimCol = lerpColor565(185, 140, 105, 255, 230, 130, dawn);
+  canvas.drawFastHLine(0, GROUND_Y, SCREEN_W, rimCol);
 }
 
-void drawHUD(float fps) {
-#if SHOW_HUD
-  // Scene title pill top-left
-  canvas.fillRoundRect(8, 8, 152, 20, 5, tft.color565(12, 14, 24));
-  canvas.drawRoundRect(8, 8, 152, 20, 5, tft.color565(255, 210, 90));
-  canvas.setTextColor(tft.color565(255, 240, 190));
-  canvas.setTextSize(1);
-  canvas.setCursor(16, 14);
-  canvas.print(SCENE_TITLES[currentScene]);
+void drawCinemaBarsAndText(float fps, float fadeBlack) {
+  // Top & Bottom 2.35:1 CinemaScope Letterbox Bars
+  canvas.fillRect(0, 0, SCREEN_W, BAR_TOP_H, TFT_BLACK);
+  canvas.fillRect(0, BAR_BOT_Y, SCREEN_W, SCREEN_H - BAR_BOT_Y, TFT_BLACK);
 
-  // FPS top-right
-  canvas.fillRoundRect(SCREEN_W - 60, 8, 52, 20, 5, tft.color565(12, 14, 24));
-  canvas.setTextColor(tft.color565(130, 245, 175));
-  canvas.setCursor(SCREEN_W - 53, 14);
-  canvas.printf("%2.0f FPS", fps);
+  // Thin subtle gold accent lines framing the cinema viewport
+  canvas.drawFastHLine(0, BAR_TOP_H, SCREEN_W, tft.color565(75, 62, 34));
+  canvas.drawFastHLine(0, BAR_BOT_Y - 1, SCREEN_W, tft.color565(75, 62, 34));
+
+  // Top bar: Minimalist Act Title centered
+  const char* title = SCENE_TITLES[currentScene];
+  int tw = (int)strlen(title) * 6;
+  canvas.setTextSize(1);
+  canvas.setTextColor(tft.color565(220, 195, 130));
+  canvas.setCursor((SCREEN_W - tw) / 2, 7);
+  canvas.print(title);
+
+#if SHOW_FPS
+  canvas.setTextColor(tft.color565(110, 210, 150));
+  canvas.setCursor(SCREEN_W - 44, 7);
+  canvas.printf("%2.0ffps", fps);
 #endif
 
 #if SHOW_SUBTITLES
-  // Bottom voiceover subtitle bar
+  // Bottom bar: Clean centered movie subtitles
   const char* sub = SCENE_SUBTITLES[currentScene];
-  int textW = (int)strlen(sub) * 6;
-  int sx = (SCREEN_W - textW) / 2;
+  int sw = (int)strlen(sub) * 6;
+  int sx = (SCREEN_W - sw) / 2;
   if (sx < 4) sx = 4;
-  canvas.fillRect(0, GROUND_Y + 12, SCREEN_W, 24, tft.color565(10, 12, 20));
-  canvas.setTextColor(tft.color565(245, 240, 215));
-  canvas.setTextSize(1);
-  canvas.setCursor(sx, GROUND_Y + 20);
+  canvas.setTextColor(tft.color565(250, 245, 225));
+  canvas.setCursor(sx, BAR_BOT_Y + 12);
   canvas.print(sub);
 #endif
+
+  // Subtle dark reel-fade at scene loop boundary
+  if (fadeBlack > 0.05f) {
+    int barGrow = (int)(fadeBlack * 95.0f);
+    canvas.fillRect(0, BAR_TOP_H, SCREEN_W, barGrow, TFT_BLACK);
+    canvas.fillRect(0, BAR_BOT_Y - barGrow, SCREEN_W, barGrow, TFT_BLACK);
+  }
 }
 
 // ===================== MAIN ARDUINO SETUP & LOOP =====================
@@ -694,7 +790,7 @@ void setup() {
   pinMode(PIN_BUTTON, INPUT_PULLUP);
 
   tft.init();
-  tft.setRotation(1); // Landscape 320x240
+  tft.setRotation(1);
   tft.fillScreen(TFT_BLACK);
 
   canvas.setColorDepth(16);
@@ -724,71 +820,87 @@ void loop() {
   }
   lastBtnState = btn;
 
-  // Advance scene timer
   sceneTime += dt;
   if (sceneTime >= SCENE_DURATIONS[currentScene]) {
     nextScene();
   }
 
-  // Decay screen shake
-  screenShake = fmaxf(0.0f, screenShake - dt * 18.0f);
+  // Decay dynamic cinematic FX
+  screenShake    = fmaxf(0.0f, screenShake - dt * 18.0f);
+  impactFlash    = fmaxf(0.0f, impactFlash - dt * 3.8f);
+  lightningTimer = fmaxf(0.0f, lightningTimer - dt);
 
-  // Target sky dawn factor
+  // Occasional dramatic lightning in dark acts
+  if (dawnFactor < 0.3f && lightningTimer <= 0.0f && random(0, 1000) < 12) {
+    lightningTimer = 0.14f;
+  }
+
+  // Ambient drifting motes (gold on left, ash/embers on right)
+  if (random(0, 100) < 28) {
+    if (dawnFactor > 0.45f || random(0, 2) == 0) {
+      spawnParticle(random(10, 175), GROUND_Y - random(0, 40),
+                    random(-6, 12), random(-22, -8), 1.0f, 1.8f, tft.color565(255, 238, 150), true);
+    } else {
+      spawnParticle(random(185, 315), GROUND_Y - random(0, 20),
+                    random(-14, 6), random(-32, -12), 0.85f, 1.8f, tft.color565(255, 85, 35), true);
+    }
+  }
+
+  // Target dawn & camera pan
   float targetDawn = 0.0f;
-  if (currentScene == SCENE_BEAM_VICTORY) {
-    targetDawn = smoothstep((sceneTime - 1.2f) / 2.2f);
+  float targetCamX = 0.0f;
+  if (currentScene == SCENE_FIREBALL) {
+    targetCamX = (sceneTime < 1.3f) ? 10.0f : -8.0f;
+  } else if (currentScene == SCENE_CLASH) {
+    targetCamX = 0.0f;
+  } else if (currentScene == SCENE_SURGE) {
+    targetCamX = 8.0f;
+  } else if (currentScene == SCENE_BEAM_VICTORY) {
+    targetDawn = smoothstep((sceneTime - 1.1f) / 2.2f);
+    targetCamX = (sceneTime > 0.8f) ? 12.0f : -6.0f;
   } else if (currentScene == SCENE_PEACE) {
     targetDawn = 1.0f;
+    targetCamX = 0.0f;
   }
   dawnFactor = lerpf(dawnFactor, targetDawn, clampf(dt * 3.5f, 0.0f, 1.0f));
+  camX       = lerpf(camX,       targetCamX, clampf(dt * 3.0f, 0.0f, 1.0f));
 
   // Default calm stances
-  float breath = sinf(globalTime * 3.2f) * 1.5f;
+  float breath = sinf(globalTime * 3.0f) * 1.5f;
   Pose jesus = {
     78.0f, breath, 1.0f, 0.0f, 0.04f, 0.0f,
-    -0.25f, 0.35f,   // back arm
-     0.35f, 0.70f,   // front arm holding light staff
-    -0.22f, -0.05f,
-     0.22f, -0.05f
+    -0.25f, 0.35f,  0.35f, 0.70f,
+    -0.22f, -0.05f, 0.22f, -0.05f
   };
-
   Pose satan = {
     242.0f, breath, -1.0f, 0.0f, 0.14f, -0.05f,
-    -0.30f, 0.55f,
-     0.55f, 0.85f,   // front arm holding trident
-    -0.32f, -0.15f,
-     0.32f, -0.20f
+    -0.30f, 0.55f,  0.55f, 0.85f,
+    -0.32f, -0.15f, 0.32f, -0.20f
   };
 
-  bool showJesusWeapon = true;
-  bool showSatan = true;
-  bool showShield = false;
-  float shieldAlpha = 0.0f;
-  bool showFireball = false;
-  float fireballX = 210.0f, fireballY = 148.0f;
-  bool showBeam = false;
-  float beamProgress = 0.0f;
-  bool showDarkPillars = false;
-  float pillarHeight = 0.0f;
+  bool showJesusWeapon = true, showSatan = true;
+  bool showGhostJesus = false, showGhostSatan = false;
+  bool showShield = false, showFireball = false, showBeam = false, showDarkPillars = false;
+  float shieldAlpha = 0.0f, fireballX = 210.0f, fireballY = 138.0f;
+  float beamProgress = 0.0f, pillarHeight = 0.0f;
 
   // ==================== SCENE LOGIC ====================
   if (currentScene == SCENE_STANDOFF) {
-    float u = smoothstep(sceneTime / 1.0f);
-    jesus.x = lerpf(32.0f, 78.0f, u);
-    satan.x = lerpf(288.0f, 242.0f, u);
+    float u = smoothstep(sceneTime / 1.1f);
+    jesus.x = lerpf(28.0f, 78.0f, u);
+    satan.x = lerpf(292.0f, 242.0f, u);
 
-    // Satan stomps & raises trident tauntingly
-    if (sceneTime > 1.3f) {
-      float taunt = sinf((sceneTime - 1.3f) * 6.0f);
+    if (sceneTime > 1.4f) {
+      float taunt = sinf((sceneTime - 1.4f) * 6.0f);
       satan.rUpperArm = 1.75f + taunt * 0.25f;
       satan.rForearm  = 0.45f;
-      if (!fx1Done && sceneTime > 1.6f) {
-        spawnBurst(satan.x - 18, GROUND_Y - 50, 10, tft.color565(255, 120, 30), tft.color565(255, 45, 45), 70.0f, true);
+      if (!fx1Done && sceneTime > 1.65f) {
+        spawnBurst(satan.x - 18, GROUND_Y - 46, 14, tft.color565(255, 130, 35), tft.color565(255, 40, 40), 80.0f, true);
+        lightningTimer = 0.18f;
         fx1Done = true;
       }
     }
   } else if (currentScene == SCENE_FIREBALL) {
-    // 0.0 - 0.9s: Satan winds up; 0.9 - 2.2s: fireball flies to Jesus' shield; 2.2 - 4.2s: shatters!
     if (sceneTime < 0.9f) {
       float u = smoothstep(sceneTime / 0.9f);
       satan.torsoLean = lerpf(0.14f, -0.25f, u);
@@ -800,41 +912,39 @@ void loop() {
       satan.rUpperArm = 1.45f;
       satan.rForearm  = 0.1f;
 
-      // Jesus calmly raises hand to form golden shield
       float ju = smoothstep(u * 2.2f);
       jesus.rUpperArm = lerpf(0.35f, 1.55f, ju);
       jesus.rForearm  = lerpf(0.70f, 0.10f, ju);
       showJesusWeapon = false;
 
-      showShield = (u > 0.25f);
-      shieldAlpha = clampf((u - 0.25f) * 2.5f, 0.0f, 1.0f);
+      showShield = (u > 0.22f);
+      shieldAlpha = clampf((u - 0.22f) * 2.5f, 0.0f, 1.0f);
 
       showFireball = true;
       fireballX = lerpf(212.0f, 122.0f, u);
-      fireballY = 148.0f + sinf(u * 12.0f) * 4.0f;
+      fireballY = 138.0f + sinf(u * 12.0f) * 4.0f;
 
-      // Trail embers behind fireball
-      if (random(0, 100) < 45) {
-        spawnParticle(fireballX + 8, fireballY + random(-4, 5), random(10, 35), random(-20, 20), 0.3f, 2.5f, tft.color565(255, 110, 30), true);
+      if (random(0, 100) < 55) {
+        spawnParticle(fireballX + 8, fireballY + random(-5, 6), random(15, 45), random(-22, 22), 0.32f, 2.6f, tft.color565(255, 120, 30), true);
       }
     } else {
-      // Impact! Fireball shatters on golden shield
       showJesusWeapon = false;
       jesus.rUpperArm = 1.55f;
       jesus.rForearm  = 0.10f;
-      showShield = (sceneTime < 3.4f);
-      shieldAlpha = clampf(1.0f - (sceneTime - 2.8f) / 0.6f, 0.0f, 1.0f);
+      showShield = (sceneTime < 3.5f);
+      shieldAlpha = clampf(1.0f - (sceneTime - 2.9f) / 0.6f, 0.0f, 1.0f);
 
       if (!fx1Done) {
-        spawnBurst(122.0f, 148.0f, 22, tft.color565(255, 225, 95), tft.color565(255, 85, 30), 130.0f, false);
-        screenShake = 5.0f;
+        spawnBurst(122.0f, 138.0f, 28, tft.color565(255, 235, 110), tft.color565(255, 85, 30), 145.0f, false);
+        spawnShockwave(122.0f, 138.0f, 44.0f, 0.42f, tft.color565(255, 225, 110));
+        screenShake = 5.5f;
+        impactFlash = 0.75f;
         fx1Done = true;
       }
     }
   } else if (currentScene == SCENE_CLASH) {
-    // 0.0 - 1.2s: Both dash to center; 1.2 - 2.6s: clash of weapons; 2.6 - 4.4s: recoil back
-    if (sceneTime < 1.2f) {
-      float u = smoothstep(sceneTime / 1.2f);
+    if (sceneTime < 1.15f) {
+      float u = smoothstep(sceneTime / 1.15f);
       jesus.x = lerpf(78.0f, 134.0f, u);
       satan.x = lerpf(242.0f, 186.0f, u);
       float run = sinf(sceneTime * 16.0f);
@@ -842,12 +952,11 @@ void loop() {
       satan.lThigh =  run * 0.65f; satan.rThigh = -run * 0.65f;
       jesus.torsoLean = 0.25f;
       satan.torsoLean = 0.30f;
-    } else if (sceneTime < 2.6f) {
-      float u = (sceneTime - 1.2f) / 1.4f;
-      jesus.x = 134.0f + sinf(u * 14.0f) * 3.0f;
-      satan.x = 186.0f - sinf(u * 14.0f) * 3.0f;
-
-      // Crossed strikes
+      showGhostJesus = showGhostSatan = true;
+    } else if (sceneTime < 2.65f) {
+      float u = (sceneTime - 1.15f) / 1.5f;
+      jesus.x = 134.0f + sinf(u * 14.0f) * 3.5f;
+      satan.x = 186.0f - sinf(u * 14.0f) * 3.5f;
       jesus.torsoLean = 0.22f;
       jesus.rUpperArm = 1.65f + sinf(u * 12.0f) * 0.25f;
       jesus.rForearm  = 0.20f;
@@ -856,24 +965,29 @@ void loop() {
       satan.rForearm  = 0.20f;
 
       if (!fx1Done) {
-        spawnBurst(160.0f, 138.0f, 20, tft.color565(255, 240, 120), tft.color565(255, 70, 50), 125.0f, false);
-        screenShake = 5.5f;
+        spawnBurst(160.0f, 128.0f, 26, tft.color565(255, 245, 140), tft.color565(255, 70, 50), 140.0f, false);
+        spawnShockwave(160.0f, 128.0f, 48.0f, 0.40f, tft.color565(255, 245, 190));
+        screenShake = 6.0f;
+        impactFlash = 0.85f;
         fx1Done = true;
       }
       if (!fx2Done && sceneTime > 1.9f) {
-        spawnBurst(160.0f, 134.0f, 18, tft.color565(255, 250, 190), tft.color565(255, 110, 35), 135.0f, false);
-        screenShake = 4.5f;
+        spawnBurst(160.0f, 124.0f, 22, tft.color565(255, 250, 200), tft.color565(255, 110, 35), 145.0f, false);
+        spawnShockwave(160.0f, 124.0f, 42.0f, 0.38f, tft.color565(255, 120, 50));
+        screenShake = 5.0f;
+        impactFlash = 0.60f;
+        lightningTimer = 0.16f;
         fx2Done = true;
       }
     } else {
-      float u = smoothstep((sceneTime - 2.6f) / 1.2f);
+      float u = smoothstep((sceneTime - 2.65f) / 1.2f);
       jesus.x = lerpf(134.0f, 84.0f, u);
       satan.x = lerpf(186.0f, 238.0f, u);
-      jesus.y = 4.0f * u * (1.0f - u) * 28.0f; // graceful backstep hop
+      jesus.y = 4.0f * u * (1.0f - u) * 28.0f;
       satan.y = 4.0f * u * (1.0f - u) * 22.0f;
+      showGhostJesus = showGhostSatan = (u < 0.85f);
     }
   } else if (currentScene == SCENE_SURGE) {
-    // Satan slams trident -> dark fire pillars; Jesus levitates & gathers radiant light
     jesus.x = 84.0f;
     satan.x = 238.0f;
 
@@ -886,31 +1000,31 @@ void loop() {
       satan.rUpperArm = 0.65f;
       satan.rForearm  = 0.15f;
       showDarkPillars = true;
-      pillarHeight = smoothstep((sceneTime - 1.0f) / 0.6f) * 58.0f;
+      pillarHeight = smoothstep((sceneTime - 1.0f) / 0.55f) * 56.0f;
       if (!fx1Done) {
-        spawnBurst(212.0f, GROUND_Y, 16, tft.color565(255, 90, 30), tft.color565(200, 20, 30), 95.0f, true);
-        screenShake = 4.0f;
+        spawnBurst(212.0f, GROUND_Y, 20, tft.color565(255, 95, 30), tft.color565(210, 20, 30), 105.0f, true);
+        spawnShockwave(212.0f, GROUND_Y - 4, 38.0f, 0.45f, tft.color565(255, 80, 35));
+        screenShake = 4.5f;
+        lightningTimer = 0.22f;
         fx1Done = true;
       }
     }
 
-    // Jesus rises peacefully above the flames, arms opening wide
     float rise = smoothstep((sceneTime - 0.8f) / 2.2f);
-    jesus.y = lerpf(0.0f, 44.0f, rise);
+    jesus.y = lerpf(0.0f, 40.0f, rise);
     jesus.lUpperArm = lerpf(-0.25f, -1.35f, rise);
     jesus.lForearm  = lerpf(0.35f,  -0.15f, rise);
     jesus.rUpperArm = lerpf(0.35f,   1.35f, rise);
     jesus.rForearm  = lerpf(0.70f,   0.15f, rise);
     showJesusWeapon = false;
 
-    if (rise > 0.2f && random(0, 100) < 40) {
-      spawnParticle(jesus.x + random(-24, 25), GROUND_Y - jesus.y - 30 + random(-20, 20),
-                    random(-12, 13), random(-30, -10), 0.6f, 2.2f, tft.color565(255, 235, 130), true);
+    if (rise > 0.2f && random(0, 100) < 48) {
+      spawnParticle(jesus.x + random(-24, 25), GROUND_Y - jesus.y - 26 + random(-18, 18),
+                    random(-12, 13), random(-32, -10), 0.65f, 2.2f, tft.color565(255, 240, 140), true);
     }
   } else if (currentScene == SCENE_BEAM_VICTORY) {
-    // 0.0 - 0.8s: Jesus hovers & extends both hands; 0.8 - 3.6s: Radiant Beam pushes Satan off-screen!
     jesus.x = 84.0f;
-    jesus.y = lerpf(44.0f, 32.0f, smoothstep(sceneTime / 2.0f));
+    jesus.y = lerpf(40.0f, 28.0f, smoothstep(sceneTime / 2.0f));
     showJesusWeapon = false;
 
     float aim = smoothstep(sceneTime / 0.7f);
@@ -921,113 +1035,139 @@ void loop() {
 
     if (sceneTime >= 0.75f) {
       showBeam = true;
-      beamProgress = clampf((sceneTime - 0.75f) / 0.45f, 0.0f, 1.0f);
+      beamProgress = clampf((sceneTime - 0.75f) / 0.40f, 0.0f, 1.0f);
 
       if (!fx1Done) {
-        spawnBurst(116.0f, GROUND_Y - jesus.y - 52, 18, tft.color565(255, 255, 220), tft.color565(255, 215, 70), 110.0f, true);
-        screenShake = 6.0f;
+        spawnBurst(116.0f, GROUND_Y - jesus.y - 48, 26, tft.color565(255, 255, 230), tft.color565(255, 215, 70), 130.0f, true);
+        spawnShockwave(116.0f, GROUND_Y - jesus.y - 48, 54.0f, 0.50f, tft.color565(255, 245, 180));
+        screenShake = 6.5f;
+        impactFlash = 0.95f;
         fx1Done = true;
       }
 
-      // Satan pushed back & banished off right side
-      float knock = smoothstep((sceneTime - 1.0f) / 1.8f);
-      satan.x = lerpf(238.0f, 365.0f, knock);
-      satan.y = sinf(knock * PI) * 34.0f;
-      satan.bodyRot = knock * 2.4f;
+      float knock = smoothstep((sceneTime - 0.95f) / 1.85f);
+      satan.x = lerpf(238.0f, 385.0f, knock);
+      satan.y = sinf(knock * PI) * 32.0f;
+      satan.bodyRot = knock * 2.6f;
       satan.rUpperArm = 2.4f;
       satan.lUpperArm = 2.0f;
+      showGhostSatan = (knock > 0.05f && knock < 0.85f);
 
-      if (knock < 0.85f && random(0, 100) < 55) {
-        spawnParticle(satan.x - 10, GROUND_Y - satan.y - 45, random(-30, 50), random(-45, 20), 0.5f, 3.0f, tft.color565(255, 95, 45), true);
+      if (knock < 0.85f && random(0, 100) < 60) {
+        spawnParticle(satan.x - 10, GROUND_Y - satan.y - 42, random(-30, 55), random(-45, 20), 0.52f, 3.0f, tft.color565(255, 100, 45), true);
       }
-      if (satan.x > 345.0f) {
-        showSatan = false;
-      }
+      if (satan.x > 360.0f) showSatan = false;
     }
   } else if (currentScene == SCENE_PEACE) {
-    // Jesus descends gently to ground, arms open in peace, golden light motes float upward
     showSatan = false;
     showJesusWeapon = true;
-    float land = smoothstep(sceneTime / 1.2f);
+    float land = smoothstep(sceneTime / 1.25f);
     jesus.x = lerpf(84.0f, 160.0f, land);
-    jesus.y = lerpf(32.0f, 0.0f, land);
+    jesus.y = lerpf(28.0f, 0.0f, land);
     jesus.lUpperArm = lerpf(1.35f, -0.95f, land);
     jesus.lForearm  = lerpf(0.12f,  0.45f, land);
     jesus.rUpperArm = lerpf(1.55f,  0.95f, land);
     jesus.rForearm  = lerpf(0.08f,  0.45f, land);
 
-    if (random(0, 100) < 35) {
-      spawnParticle(random(20, SCREEN_W - 20), GROUND_Y - random(0, 30),
-                    random(-8, 9), random(-25, -10), 1.1f, 2.2f, tft.color565(255, 240, 155), true);
+    if (random(0, 100) < 42) {
+      spawnParticle(random(20, SCREEN_W - 20), GROUND_Y - random(0, 26),
+                    random(-8, 9), random(-26, -10), 1.15f, 2.2f, tft.color565(255, 242, 165), true);
     }
   }
 
-  updateParticles(dt);
+  updateFX(dt);
 
   // ==================== RENDER FRAME ====================
-  drawArenaBackground(dawnFactor, globalTime);
+  drawCinematicBackdrop(dawnFactor, globalTime, camX);
 
-  // Dark flame pillars in Surge scene
+  // Dark flame pillars + floor glow
   if (showDarkPillars) {
     for (int i = 0; i < 3; i++) {
-      int px = 152 + i * 32;
+      int px = 152 + i * 32 - (int)camX;
       int h = (int)(pillarHeight * (0.75f + 0.25f * sinf(globalTime * 15.0f + i * 2.0f)));
-      canvas.fillTriangle(px - 10, GROUND_Y, px, GROUND_Y - h, px + 10, GROUND_Y, tft.color565(215, 40, 35));
-      canvas.fillTriangle(px - 5,  GROUND_Y, px, GROUND_Y - (int)(h * 0.65f), px + 5, GROUND_Y, tft.color565(255, 175, 45));
+      canvas.fillTriangle(px - 11, GROUND_Y, px, GROUND_Y - h, px + 11, GROUND_Y, tft.color565(215, 38, 32));
+      canvas.fillTriangle(px - 5,  GROUND_Y, px, GROUND_Y - (int)(h * 0.65f), px + 5, GROUND_Y, tft.color565(255, 185, 50));
+      canvas.fillEllipse(px, GROUND_Y + 3, 12, 3, tft.color565(140, 35, 20));
     }
   }
 
-  // Draw characters
-  Vec2 jesusHand = drawCharacter(jesus, true, globalTime, showJesusWeapon);
+  // Motion-blur ghost trails behind fast movement
+  if (showGhostJesus) drawCharacter(prevJesusPose, true,  globalTime, false, camX, true);
+  if (showGhostSatan && showSatan) drawCharacter(prevSatanPose, false, globalTime, false, camX, true);
+
+  // Characters
+  Vec2 jesusHand = drawCharacter(jesus, true, globalTime, showJesusWeapon, camX, false);
   if (showSatan) {
-    drawCharacter(satan, false, globalTime, true);
+    drawCharacter(satan, false, globalTime, true, camX, false);
   }
 
-  // Golden Light Shield
+  // Golden Light Shield + floor reflection
   if (showShield && shieldAlpha > 0.05f) {
     int sx = (int)(jesusHand.x + 12);
     int sy = (int)(jesusHand.y + 4);
-    canvas.drawEllipse(sx, sy, 10, 34, tft.color565(255, 215, 70));
-    canvas.drawEllipse(sx + 1, sy, 8, 30, tft.color565(255, 250, 200));
+    canvas.drawEllipse(sx, sy, 12, 36, tft.color565(190, 155, 50));
+    canvas.drawEllipse(sx, sy, 10, 34, tft.color565(255, 220, 75));
+    canvas.drawEllipse(sx + 1, sy, 8, 30, tft.color565(255, 252, 210));
+    canvas.fillEllipse(sx, GROUND_Y + 3, 14, 3, tft.color565(160, 130, 50));
   }
 
-  // Satan's Fireball
+  // Satan's Fireball + floor glow
   if (showFireball) {
-    canvas.fillCircle((int)fireballX, (int)fireballY, 12, tft.color565(220, 45, 25));
-    canvas.fillCircle((int)fireballX, (int)fireballY, 8,  tft.color565(255, 145, 35));
-    canvas.fillCircle((int)fireballX, (int)fireballY, 4,  tft.color565(255, 240, 160));
+    int fx = (int)(fireballX - camX);
+    int fy = (int)fireballY;
+    canvas.fillCircle(fx, fy, 15, tft.color565(135, 25, 18));
+    canvas.fillCircle(fx, fy, 11, tft.color565(235, 55, 25));
+    canvas.fillCircle(fx, fy, 7,  tft.color565(255, 155, 40));
+    canvas.fillCircle(fx, fy, 3,  tft.color565(255, 248, 180));
+    canvas.fillEllipse(fx, GROUND_Y + 3, 15, 3, tft.color565(145, 40, 20));
   }
 
-  // Radiant Victory Beam of Light
+  // Radiant Victory Beam + Cross Flare
   if (showBeam) {
     int bx = (int)jesusHand.x + 4;
     int by = (int)jesusHand.y;
-    int bw = (int)((SCREEN_W - bx + 10) * beamProgress);
+    int bw = (int)((SCREEN_W - bx + 20) * beamProgress);
     int flicker = (int)(sinf(globalTime * 35.0f) * 3.0f);
-    canvas.fillRect(bx, by - 16 - flicker, bw, 32 + flicker * 2, tft.color565(255, 205, 65));
-    canvas.fillRect(bx, by - 9,            bw, 18,               tft.color565(255, 245, 175));
-    canvas.fillRect(bx, by - 4,            bw, 8,                tft.color565(255, 255, 255));
+    canvas.fillRect(bx, by - 20 - flicker, bw, 40 + flicker * 2, tft.color565(220, 165, 45));
+    canvas.fillRect(bx, by - 13 - flicker, bw, 26 + flicker * 2, tft.color565(255, 220, 85));
+    canvas.fillRect(bx, by - 7,            bw, 14,               tft.color565(255, 248, 195));
+    canvas.fillRect(bx, by - 3,            bw, 6,                tft.color565(255, 255, 255));
     // Glowing cross flare at origin
-    canvas.fillCircle(bx, by, 16 + flicker, tft.color565(255, 245, 180));
-    canvas.fillRect(bx - 3, by - 26, 6, 52, tft.color565(255, 255, 230));
-    canvas.fillRect(bx - 18, by - 3, 36, 6, tft.color565(255, 255, 230));
+    canvas.fillCircle(bx, by, 18 + flicker, tft.color565(255, 242, 175));
+    canvas.fillRect(bx - 3, by - 28, 6, 56, tft.color565(255, 255, 235));
+    canvas.fillRect(bx - 18, by - 3, 36, 6, tft.color565(255, 255, 235));
+    // Bright golden wash on ground below beam
+    canvas.fillRect(bx, GROUND_Y, bw, 3, tft.color565(255, 235, 130));
   }
 
-  drawParticles();
+  drawFX(camX);
 
-  // Victory banner in Peace scene
-  if (currentScene == SCENE_PEACE && sceneTime > 1.0f) {
-    canvas.fillRoundRect(68, 42, 184, 26, 6, tft.color565(24, 34, 60));
-    canvas.drawRoundRect(68, 42, 184, 26, 6, tft.color565(255, 220, 90));
-    canvas.setTextColor(tft.color565(255, 245, 195));
+  // Subtle golden title card in Finale
+  if (currentScene == SCENE_PEACE && sceneTime > 1.1f) {
     canvas.setTextSize(2);
-    canvas.setCursor(78, 48);
+    canvas.setTextColor(tft.color565(45, 35, 15));
+    canvas.setCursor(77, 51);
+    canvas.print("LIGHT PREVAILS");
+    canvas.setTextColor(tft.color565(255, 248, 200));
+    canvas.setCursor(76, 50);
     canvas.print("LIGHT PREVAILS");
   }
 
-  drawHUD(smoothFps);
+  // Smooth reel fade at end of Finale / start of Act I
+  float fadeBlack = 0.0f;
+  if (currentScene == SCENE_PEACE && sceneTime > SCENE_DURATIONS[SCENE_PEACE] - 0.55f) {
+    fadeBlack = (sceneTime - (SCENE_DURATIONS[SCENE_PEACE] - 0.55f)) / 0.55f;
+  } else if (currentScene == SCENE_STANDOFF && sceneTime < 0.45f) {
+    fadeBlack = 1.0f - (sceneTime / 0.45f);
+  }
 
-  // Push full frame (with optional micro camera shake on impacts)
+  drawCinemaBarsAndText(smoothFps, fadeBlack);
+
+  // Save trail poses for next frame
+  prevJesusPose = jesus;
+  prevSatanPose = satan;
+
+  // Push full frame with impact micro-shake
   int shakeX = (screenShake > 0.3f) ? random(-(int)screenShake, (int)screenShake + 1) : 0;
   int shakeY = (screenShake > 0.3f) ? random(-(int)screenShake, (int)screenShake + 1) : 0;
   canvas.pushSprite(shakeX, shakeY);
