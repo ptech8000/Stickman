@@ -128,25 +128,16 @@ static inline float clampf(float v, float lo, float hi) {
   return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
-// ===================== CORE 0 I2S AUDIO STREAMER =====================
+// ===================== CORE 0 I2S 16-BIT LINEAR PCM STREAMER =====================
 static i2s_chan_handle_t i2sTxChan = nullptr;
 static volatile size_t audioPlayPos = 0;
 static volatile bool restartRequested = false;
 static volatile float liveVoiceAmp = 0.0f;
 
-static inline int16_t decodeMuLaw(uint8_t u) {
-  u = ~u;
-  int sign = u & 0x80;
-  int exp  = (u >> 4) & 0x07;
-  int mant = u & 0x0F;
-  int sample = ((mant << 3) + 0x84) << exp;
-  sample -= 0x84;
-  return (int16_t)(sign ? -sample : sample);
-}
-
 void audioTask(void* param) {
   (void)param;
-  static int16_t pcmBuf[256];
+  // Interleaved stereo buffer (L = R) so MAX98357A (L+R)/2 mixer outputs full clean volume (+6dB!)
+  static int16_t stereoBuf[512]; // 256 stereo frames
   size_t pos = 0;
 
   for (;;) {
@@ -156,21 +147,22 @@ void audioTask(void* param) {
     }
 
     if (i2sTxChan != nullptr) {
-      float sumAbs = 0.0f;
+      uint32_t sumAbs = 0;
       for (int i = 0; i < 256; i++) {
         if (pos >= AUDIO_DATA_LEN) pos = 0;
-        float v = decodeMuLaw(VIDEO_AUDIO_DATA[pos++]) / 32768.0f;
-        sumAbs += fabsf(v);
-        float out = v * AUDIO_VOLUME;
-        if (out > 0.96f)  out = 0.96f;
-        if (out < -0.96f) out = -0.96f;
-        pcmBuf[i] = (int16_t)(out * 31500.0f);
+        int32_t s = (int32_t)(VIDEO_AUDIO_PCM[pos++] * AUDIO_VOLUME);
+        if (s > 32767)  s = 32767;
+        if (s < -32768) s = -32768;
+        int16_t out = (int16_t)s;
+        sumAbs += (uint32_t)(out < 0 ? -out : out);
+        stereoBuf[i * 2]     = out; // Left
+        stereoBuf[i * 2 + 1] = out; // Right
       }
       audioPlayPos = pos;
-      liveVoiceAmp = clampf((sumAbs / 256.0f) * 4.2f, 0.0f, 1.0f);
+      liveVoiceAmp = clampf(((float)sumAbs / (256.0f * 32768.0f)) * 4.2f, 0.0f, 1.0f);
 
       size_t written = 0;
-      i2s_channel_write(i2sTxChan, pcmBuf, sizeof(pcmBuf), &written, pdMS_TO_TICKS(60));
+      i2s_channel_write(i2sTxChan, stereoBuf, sizeof(stereoBuf), &written, pdMS_TO_TICKS(100));
     } else {
       vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -179,12 +171,14 @@ void audioTask(void* param) {
 
 void initAudioI2S() {
   i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-  chan_cfg.auto_clear = true;
+  chan_cfg.dma_desc_num  = 8;
+  chan_cfg.dma_frame_num = 256;
+  chan_cfg.auto_clear    = true;
   if (i2s_new_channel(&chan_cfg, &i2sTxChan, nullptr) != ESP_OK) return;
 
   i2s_std_config_t std_cfg = {
     .clk_cfg  = I2S_STD_CLK_DEFAULT_CONFIG(AUDIO_SAMPLE_RATE),
-    .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
+    .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
     .gpio_cfg = {
       .mclk = I2S_GPIO_UNUSED,
       .bclk = (gpio_num_t)PIN_I2S_BCLK,
@@ -197,7 +191,7 @@ void initAudioI2S() {
 
   if (i2s_channel_init_std_mode(i2sTxChan, &std_cfg) == ESP_OK) {
     i2s_channel_enable(i2sTxChan);
-    xTaskCreatePinnedToCore(audioTask, "video_audio", 4096, nullptr, 2, nullptr, 0);
+    xTaskCreatePinnedToCore(audioTask, "video_audio", 4096, nullptr, 5, nullptr, 0);
   }
 }
 
